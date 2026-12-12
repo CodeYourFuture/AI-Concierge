@@ -9,6 +9,9 @@ import {
 	LiveWebsiteContext,
 	type FetchLike,
 } from "../services/liveWebsite.js";
+import { DEFAULT_LIVE_WEBSITE_URLS } from "../config.js";
+
+const urls = DEFAULT_LIVE_WEBSITE_URLS;
 
 const PAGE = `<html><head><title>Train with us</title><script>var x = "Feb 3rd opens";</script></head><body>
 <nav><a href="/volunteers/">Volunteers</a></nav>
@@ -57,7 +60,7 @@ test("extracts date lines and the apply link, ignoring scripts and navigation", 
 
 test("fetches once, caches, and labels the evidence with its source", async () => {
 	let calls = 0;
-	const context = new LiveWebsiteContext({ fetchImpl: () => { calls += 1; return htmlResponse(PAGE); } });
+	const context = new LiveWebsiteContext({ urls, fetchImpl: () => { calls += 1; return htmlResponse(PAGE); } });
 	const first = await context.getStartDateContext();
 	await context.getStartDateContext();
 	assert.equal(calls, 1);
@@ -68,6 +71,7 @@ test("serves the last good copy when a refresh fails, and never throws", async (
 	let clock = 0;
 	let fail = false;
 	const context = new LiveWebsiteContext({
+		urls,
 		ttlMs: 10,
 		now: () => clock,
 		fetchImpl: () => (fail ? Promise.reject(new Error("offline")) : htmlResponse(PAGE)),
@@ -79,9 +83,10 @@ test("serves the last good copy when a refresh fails, and never throws", async (
 });
 
 test("returns undefined on errors, wrong content types, and off-site redirects", async () => {
-	const broken = new LiveWebsiteContext({ fetchImpl: () => htmlResponse("nope", 500) });
-	const json = new LiveWebsiteContext({ fetchImpl: () => htmlResponse("{}", 200, { "content-type": "application/json" }) });
+	const broken = new LiveWebsiteContext({ urls, fetchImpl: () => htmlResponse("nope", 500) });
+	const json = new LiveWebsiteContext({ urls, fetchImpl: () => htmlResponse("{}", 200, { "content-type": "application/json" }) });
 	const redirect = new LiveWebsiteContext({
+		urls,
 		fetchImpl: () => htmlResponse("", 302, { location: "https://evil.example/" }),
 	});
 	assert.equal(await broken.getStartDateContext(), undefined);
