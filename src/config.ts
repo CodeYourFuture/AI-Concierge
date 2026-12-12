@@ -9,6 +9,9 @@ export const HISTORY_MAX_MESSAGES = 8;
 /** Each history message is cut to this many characters before it reaches the model. */
 export const HISTORY_MAX_MESSAGE_CHARS = 2000;
 
+/** Pages read for live start-date evidence when LIVE_WEBSITE_URLS is not set. */
+export const DEFAULT_LIVE_WEBSITE_URLS: readonly string[] = ["https://codeyourfuture.io/train-with-us/"];
+
 /** Turns "" or "   " into undefined, so an empty line in .env counts as "not set". */
 const optionalText = z.preprocess(
 	(value) => (typeof value === "string" && value.trim().length === 0 ? undefined : value),
@@ -16,12 +19,13 @@ const optionalText = z.preprocess(
 );
 
 const envSchema = z.object({
-	PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+	PORT: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).max(65_535).default(3000)),
 	GEMINI_API_KEY: optionalText,
 	GEMINI_MODEL: optionalText.transform((value) => value ?? DEFAULT_GEMINI_MODEL),
-	LIVE_WEBSITE_URLS: optionalText.transform((value) =>
-		value?.split(",").map((url) => url.trim()).filter(Boolean) ?? [],
-	),
+	LIVE_WEBSITE_URLS: optionalText.transform((value): readonly string[] => {
+		const urls = value?.split(",").map((url) => url.trim()).filter(Boolean) ?? [];
+		return urls.length > 0 ? urls : DEFAULT_LIVE_WEBSITE_URLS;
+	}),
 	// Planned settings get added here when their feature lands, e.g.
 	// NOTION_TOKEN (#42), RATE_LIMIT_PER_MIN and DAILY_SPEND_CAP_USD (#44).
 });

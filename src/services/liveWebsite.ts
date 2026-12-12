@@ -6,7 +6,6 @@
  * apply), so for date questions we add those lines as extra evidence.
  */
 
-const DEFAULT_URLS: readonly string[] = ["https://codeyourfuture.io/train-with-us/"];
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 const FAILURE_RETRY_MS = 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -33,7 +32,7 @@ export type FetchLike = (
 ) => Promise<FetchLikeResponse>;
 
 export interface LiveWebsiteOptions {
-	readonly urls?: readonly string[];
+	readonly urls: readonly string[];
 	readonly ttlMs?: number;
 	readonly timeoutMs?: number;
 	readonly fetchImpl?: FetchLike;
@@ -141,8 +140,8 @@ export class LiveWebsiteContext implements LiveContextProvider {
 	private readonly cache = new Map<string, CacheEntry>();
 	private readonly inflight = new Map<string, Promise<CacheEntry>>();
 
-	public constructor(options: LiveWebsiteOptions = {}) {
-		this.urls = (options.urls ?? DEFAULT_URLS).filter(isAllowedUrl);
+	public constructor(options: LiveWebsiteOptions) {
+		this.urls = options.urls.filter(isAllowedUrl);
 		this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
 		this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 		this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));

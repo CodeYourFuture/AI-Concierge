@@ -165,10 +165,6 @@ const [traineeFaq, volunteerFaq] = await Promise.all([
   readFile(join(projectRoot, "Volunteer FAQ.md"), "utf8"),
 ]);
 const approvedFaqEmails = extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`);
-// Optional override, e.g. to add regional pages. Only codeyourfuture.io is ever fetched.
-const liveWebsiteOptions = config.LIVE_WEBSITE_URLS.length === 0
-  ? {}
-  : { urls: config.LIVE_WEBSITE_URLS };
 const service = geminiClient === undefined
   ? undefined
   : new ConciergeService(
@@ -176,7 +172,8 @@ const service = geminiClient === undefined
     traineeFaq,
     volunteerFaq,
     config.GEMINI_MODEL,
-    new LiveWebsiteContext(liveWebsiteOptions),
+    // Only codeyourfuture.io is ever fetched, whatever LIVE_WEBSITE_URLS says.
+    new LiveWebsiteContext({ urls: config.LIVE_WEBSITE_URLS }),
   );
 
 if (service === undefined) {

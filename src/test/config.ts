@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_GEMINI_MODEL, loadConfig } from "../config.js";
+import { DEFAULT_GEMINI_MODEL, DEFAULT_LIVE_WEBSITE_URLS, loadConfig } from "../config.js";
 
 test("uses safe defaults when nothing is set", () => {
 	const config = loadConfig({});
 	assert.equal(config.PORT, 3000);
 	assert.equal(config.GEMINI_API_KEY, undefined);
 	assert.equal(config.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
-	assert.deepEqual(config.LIVE_WEBSITE_URLS, []);
+	assert.deepEqual(config.LIVE_WEBSITE_URLS, ["https://codeyourfuture.io/train-with-us/"]);
 });
 
 test("treats empty values from .env as not set", () => {
 	const config = loadConfig({ GEMINI_API_KEY: "  ", GEMINI_MODEL: "", LIVE_WEBSITE_URLS: "" });
 	assert.equal(config.GEMINI_API_KEY, undefined);
 	assert.equal(config.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
-	assert.deepEqual(config.LIVE_WEBSITE_URLS, []);
+	assert.deepEqual(config.LIVE_WEBSITE_URLS, DEFAULT_LIVE_WEBSITE_URLS);
+});
+
+test("treats an empty PORT from .env as not set", () => {
+	assert.equal(loadConfig({ PORT: "" }).PORT, 3000);
+	assert.equal(loadConfig({ PORT: "   " }).PORT, 3000);
 });
 
 test("reads and tidies real values", () => {
