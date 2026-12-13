@@ -1,5 +1,7 @@
 # AI Concierge
 
+[![CI](https://github.com/PratiAmalden/AI-Concierge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/PratiAmalden/AI-Concierge/actions/workflows/ci.yml)
+
 CodeYourFuture (CYF) learning concierge for trainees, prospective trainees, volunteers, and people exploring digital learning and tech careers. It reads the project FAQ files, finds the most relevant entries by lexical matching, and sends a prompt to Google Gemini. If the answer is low confidence, off-topic, explicitly escalated, it falls back to a fixed human-support reply instead of guessing.
 
 ## Local setup
