@@ -65,7 +65,7 @@ export function getPolicyBoundaryReply(message: string): ConciergeReply | undefi
   if (/\b(tablet|ipad)\b/.test(cleanMessage)
     && /\b(?:instead of|rather than|use|work on|compatible)\b/.test(cleanMessage)) {
     return {
-      reply: "The Trainee FAQ says you need a laptop or computer for Intro to Digital. I can't confirm that a tablet will meet the course requirements.",
+      reply: "The Trainee FAQ says you need a laptop or computer for Intro to Digital, but it does not say whether a tablet is compatible.",
       confidence: 1,
       topic: "cyf-training",
       handoff: false,
@@ -106,7 +106,7 @@ export function getConversationalReply(message: string): ConciergeReply | undefi
   if (/^(hi|hello|hey|hiya|good morning|good afternoon|good evening)(\s+there)?[\s!.,?]*$/.test(cleanMessage)) {
     return fixedReply(GREETING_REPLY);
   }
-  if (/^(thanks|thank you|thanks a lot|thank you very much|thanks that helps|thank you that helps|got it|okay|ok|that helps|that makes sense|great|perfect)[\s!.,?]*$/.test(cleanMessage)) {
+  if (/^(thanks|thank you|thanks a lot|thank you very much|thanks,? that helps|thank you,? that helps|got it|okay|ok|that helps|that makes sense|great|perfect)[\s!.,?]*$/.test(cleanMessage)) {
     return fixedReply(ACKNOWLEDGEMENT_REPLY);
   }
   if (/^(bye|goodbye|see you|talk to you later)[\s!.,?]*$/.test(cleanMessage)) {

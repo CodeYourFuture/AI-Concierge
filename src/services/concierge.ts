@@ -21,7 +21,6 @@ import {
 import { modelReplySchema, SYSTEM_INSTRUCTIONS } from "./concierge.prompts.js";
 import { asksAboutStartDates, type LiveContextProvider } from "./liveWebsite.js";
 import {
-  getConversationalReply,
   getConversationAudience,
   getNoEvidenceReply,
   getPolicyBoundaryReply,
@@ -123,8 +122,6 @@ export class ConciergeService {
     history: readonly ChatMessage[],
     message: string,
   ): Promise<ConciergeReply> {
-    const conversationalReply = getConversationalReply(message);
-    if (conversationalReply !== undefined) return conversationalReply;
     const policyBoundaryReply = getPolicyBoundaryReply(message);
     if (policyBoundaryReply !== undefined) return policyBoundaryReply;
 

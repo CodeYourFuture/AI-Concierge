@@ -156,6 +156,15 @@ function getDomainSearchQueries(query: string): string[] {
 		related.push("How does CYF help me in my job search CV profile review interview preparation");
 	}
 
+	if (/\bvolunteer(s|ing)?\b/.test(normalized)) {
+	if (/\b(time|hours?|commit|commitment|minimum|how much|how long)\b/.test(normalized)) {
+		related.push("I can only volunteer for a few hours what is the minimum expected commitment");
+	}
+	if (/\b(start|started|begin|first step|where do i)\b/.test(normalized)) {
+		related.push("I want to volunteer where do I start");
+	}
+}
+
 	return related;
 }
 

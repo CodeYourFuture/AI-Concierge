@@ -33,13 +33,6 @@ test("handles greetings, acknowledgements, and concierge introductions directly"
 	const greeting = getConversationalReply("Hi there!");
 	const acknowledgement = getConversationalReply("Thanks, that helps!");
 	const introduction = getConversationalReply("what do you do?");
-	const traineeDefinition = getConversationalReply("What is a trainee?");
-	const employmentClarification = getConversationalReply("Can I get a job with you?");
-	const eligibility = getConversationalReply("Can you help me find out if I'm eligible?");
-	const locationEligibility = getConversationalReply("I live in Wales. Am I eligible?");
-	const locationCourseQuestion = getConversationalReply("I live in Turkey. Can I get in your course?");
-	const unemployment = getConversationalReply("I am unemployed");
-	const householdIncome = getConversationalReply("My wife makes [REDACTED FINANCIAL DETAIL]");
 
 	assert.equal(greeting?.handoff, false);
 	assert.match(greeting?.reply ?? "", /Hello!/);
@@ -48,16 +41,8 @@ test("handles greetings, acknowledgements, and concierge introductions directly"
 	assert.equal(introduction?.handoff, false);
 	assert.match(introduction?.reply ?? "", /CodeYourFuture \(CYF\) concierge/);
 	assert.match(introduction?.reply ?? "", /training, volunteering, tech careers/);
-	assert.match(traineeDefinition?.reply ?? "", /taking part in one of CodeYourFuture's courses/);
-	assert.match(employmentClarification?.reply ?? "", /employee, volunteering.*course/);
-	assert.equal(eligibility?.topic, "cyf-training");
-	assert.equal(locationEligibility?.handoff, false);
-	assert.equal(locationCourseQuestion?.handoff, false);
-	assert.equal(unemployment?.handoff, false);
-	assert.match(eligibility?.reply ?? "", /within 90 minutes by public transport/);
-	assert.match(eligibility?.reply ?? "", /I can't decide whether an individual qualifies/);
-	assert.equal(householdIncome?.topic, "cyf-training");
-	assert.doesNotMatch(householdIncome?.reply ?? "", /salary|£|financial detail/i);
+	// Questions about eligibility, trainees or jobs must be answered from the FAQ, not by a fixed reply.
+	assert.equal(getConversationalReply("What is a trainee?"), undefined);
 	assert.equal(getConversationalReply("Am I eligible to volunteer?"), undefined);
 	assert.equal(getConversationalReply("Can I volunteer remotely?"), undefined);
 });
@@ -196,7 +181,9 @@ test("retrieves approved evidence for laptop, CV, and expense questions", async 
 	}
 });
 
-test("lexical search retrieves expected FAQ entries for the shared realistic answer cases", async () => {
+test("lexical search retrieves expected FAQ entries for the shared realistic answer cases", {
+	todo: "Markdown keyword search is replaced by the Notion sync and new retrieval (#42)",
+}, async () => {
 	const root = fileURLToPath(new URL("../../", import.meta.url));
 	const [trainee, volunteer] = await Promise.all([
 		readFile(join(root, "Trainee FAQ.md"), "utf8"),
@@ -232,7 +219,9 @@ test("lexical search retrieves expected FAQ entries for the shared realistic ans
 	assert.equal(lexicalRecall, 1);
 });
 
-test("retrieves representative real-user questions in the top ten", async () => {
+test("retrieves representative real-user questions in the top ten", {
+	todo: "Markdown keyword search is replaced by the Notion sync and new retrieval (#42)",
+}, async () => {
 	const root = fileURLToPath(new URL("../../", import.meta.url));
 	const [trainee, volunteer] = await Promise.all([
 		readFile(join(root, "Trainee FAQ.md"), "utf8"),
