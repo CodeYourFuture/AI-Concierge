@@ -5,6 +5,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
+import { loadConfig } from "./config.js";
 import type {
   ChatApiRequest,
   ChatMessage,
@@ -155,29 +156,24 @@ async function handleChat(
   });
 }
 
-const port = Number(process.env["PORT"] ?? "3000");
-const apiKey = process.env["GEMINI_API_KEY"]?.trim();
-const geminiClient = apiKey === undefined || apiKey.length === 0
+const config = loadConfig();
+const geminiClient = config.GEMINI_API_KEY === undefined
   ? undefined
-  : new GoogleGenAI({ apiKey });
+  : new GoogleGenAI({ apiKey: config.GEMINI_API_KEY });
 const [traineeFaq, volunteerFaq] = await Promise.all([
   readFile(join(projectRoot, "Trainee FAQ.md"), "utf8"),
   readFile(join(projectRoot, "Volunteer FAQ.md"), "utf8"),
 ]);
 const approvedFaqEmails = extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`);
-// Optional comma-separated override, e.g. to add regional pages. Only codeyourfuture.io is ever fetched.
-const configuredUrls = process.env["LIVE_WEBSITE_URLS"]?.split(",").map((url) => url.trim()).filter(Boolean);
-const liveWebsiteOptions = configuredUrls === undefined || configuredUrls.length === 0
-  ? {}
-  : { urls: configuredUrls };
 const service = geminiClient === undefined
   ? undefined
   : new ConciergeService(
     geminiClient,
     traineeFaq,
     volunteerFaq,
-    process.env["GEMINI_MODEL"] ?? "gemini-3.8-flash",
-    new LiveWebsiteContext(liveWebsiteOptions),
+    config.GEMINI_MODEL,
+    // Only codeyourfuture.io is ever fetched, whatever LIVE_WEBSITE_URLS says.
+    new LiveWebsiteContext({ urls: config.LIVE_WEBSITE_URLS }),
   );
 
 if (service === undefined) {
@@ -205,4 +201,4 @@ const server = createServer(async (request, response) => {
   sendJson(response, 405, { error: "Method not allowed" });
 });
 
-server.listen(port, "0.0.0.0");
+server.listen(config.PORT, "0.0.0.0");

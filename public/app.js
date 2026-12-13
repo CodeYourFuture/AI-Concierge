@@ -6,6 +6,8 @@ const conversation = document.querySelector("#conversation");
 const notice = document.querySelector("#notice");
 const sendButton = form.querySelector("button[type='submit']");
 
+// Must match HISTORY_MAX_MESSAGES in src/config.ts (the server trims to that anyway).
+const MAX_HISTORY_MESSAGES = 8;
 let history = [];
 
 // Add a safely rendered message and an optional link to human support.
@@ -111,7 +113,7 @@ async function sendMessage(message) {
       ...history,
       { role: "user", content: finalData.safeUserMessage },
       { role: "assistant", content: finalData.result.reply },
-    ].slice(-12);
+    ].slice(-MAX_HISTORY_MESSAGES);
 
     if (finalData.piiRedacted) {
       notice.textContent = "We removed contact or identifying details before processing your message.";

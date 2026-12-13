@@ -13,6 +13,7 @@ import {
 	safeFallback,
 } from "../utils/stateMachine.js";
 import { redactPii } from "../utils/piiScanner.js";
+import { HISTORY_MAX_MESSAGE_CHARS, HISTORY_MAX_MESSAGES } from "../config.js";
 import {
 	parseFaqMarkdown,
 	searchFaqEntries,
@@ -83,15 +84,13 @@ export function buildSystemInstructions(
   ${evidenceSection}${liveSection}`;
 }
 
-const MAX_HISTORY_MESSAGES = 8;
-const MAX_MESSAGE_LENGTH = 2000;
 /** Keeps only recent, length-limited messages before sending history to the model. */
 export function sanitizeHistory(history: ConversationHistory): readonly ChatMessage[] {
   return history.messages
-    .slice(-MAX_HISTORY_MESSAGES)
+    .slice(-HISTORY_MAX_MESSAGES)
     .map((message) => ({
       role: message.role,
-      content: message.content.slice(0, MAX_MESSAGE_LENGTH),
+      content: message.content.slice(0, HISTORY_MAX_MESSAGE_CHARS),
     }));
 }
 
@@ -106,7 +105,7 @@ export class ConciergeService {
     client: GoogleGenAI,
     traineeFaq: string,
     volunteerFaq: string,
-    model = "gemini-3.8-flash",
+    model: string,
     liveWebsite?: LiveContextProvider,
   ) {
     this.liveWebsite = liveWebsite;
@@ -145,7 +144,7 @@ export class ConciergeService {
         ? await this.liveWebsite?.getStartDateContext()
         : undefined;
       const contents = [
-        ...history.slice(-12).map((item) => ({
+        ...history.slice(-HISTORY_MAX_MESSAGES).map((item) => ({
           role: item.role === "assistant" ? "model" as const : "user" as const,
           parts: [{ text: item.content }],
         })),

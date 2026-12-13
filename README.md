@@ -10,13 +10,20 @@ Requirements: Node.js 22 or newer and a Google AI Studio API key.
 npm ci
 ```
 
-Create a `.env` file in the project root with the values you need:
+Copy the example settings file and add your Google AI Studio key:
 
 ```sh
-GEMINI_API_KEY=your_google_ai_studio_key
-PORT=3000
-GEMINI_MODEL=gemini-3.5-flash-lite
+cp .env.example .env
 ```
+
+| Variable | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `GEMINI_API_KEY` | No | (none) | Google AI Studio key. Without it, answers go to the human-support reply. |
+| `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model to call. |
+| `PORT` | No | `3000` | Port the server listens on. |
+| `LIVE_WEBSITE_URLS` | No | `https://codeyourfuture.io/train-with-us/` | Comma-separated codeyourfuture.io pages used for start-date questions. |
+
+All settings are read and checked in one place, `src/config.ts`. If a value is invalid (for example `PORT=abc`), the server stops at startup with a message naming the bad setting.
 
 Then run the app:
 
@@ -35,7 +42,7 @@ The actual runtime flow is:
 - The browser sends `POST /api/chat` with `{ message, history }`.
 - The server validates the payload, limits the JSON body, and rejects oversized or replies containing detected personal information.
 - The message and recent history are redacted for email, phone, and common introduced names before they are sent to the model.
-- The service keeps only the most recent 12 messages in browser memory and trims message text to 2,000 characters before model submission.
+- Only the 8 most recent messages are sent to the model, and each is trimmed to 2,000 characters. Both limits live in `src/config.ts`.
 - At startup it reads both FAQ files and parses them into question/answer entries with their section context.
 - Retrieval is lexical: it tokenises the query, expands a small synonym list (for example `join`, `apply`, `signup`, `volunteer`), and ranks the most relevant FAQ entries. It does not use embeddings or PostgreSQL/vector storage.
 - The prompt includes only the retrieved evidence (default mode) or the full FAQ text in evaluation mode. The default production path uses retrieved context, not the full document.

@@ -15,6 +15,7 @@ import {
 	type FaqSource,
 } from "../services/faqKnowledge.js";
 import { answerCases } from "./faqCases.js";
+import { loadConfig } from "../config.js";
 
 const judgeSchema = z.object({
 	correctness: z.boolean(),
@@ -24,13 +25,14 @@ const judgeSchema = z.object({
 });
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const apiKey = process.env["GEMINI_API_KEY"]?.trim();
-if (apiKey === undefined || apiKey.length === 0) {
+const config = loadConfig();
+const apiKey = config.GEMINI_API_KEY;
+if (apiKey === undefined) {
 	throw new Error("Set GEMINI_API_KEY to run the live FAQ evaluation.");
 }
 
 const client = new GoogleGenAI({ apiKey });
-const model = process.env["GEMINI_MODEL"] ?? "gemini-3.8-flash";
+const model = config.GEMINI_MODEL;
 const documents: Readonly<Record<FaqSource, string>> = {
 	"Trainee FAQ.md": await readFile(join(root, "Trainee FAQ.md"), "utf8"),
 	"Volunteer FAQ.md": await readFile(join(root, "Volunteer FAQ.md"), "utf8"),
