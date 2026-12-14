@@ -1,5 +1,14 @@
 node_modules
 dist
+.git
+.github
 .env
 .env.*
 !.env.example
+npm-debug.log*
+coverage
+Dockerfile
+.dockerignore
+*.md
+!Trainee FAQ.md
+!Volunteer FAQ.md
