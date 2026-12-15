@@ -65,3 +65,5 @@ Run the live FAQ evaluation (requires a configured Gemini API key):
 ```sh
 npm run evaluate:faq
 ```
+
+| `DATABASE_URL` | No | (none) | Postgres connection string. Needed once the database is used (migrations run at container start when it's set). |

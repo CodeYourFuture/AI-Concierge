@@ -39,3 +39,12 @@ test("fails fast with a clear message for a bad port", () => {
 	assert.throws(() => loadConfig({ PORT: "abc" }), /Invalid environment configuration:\n {2}- PORT:/);
 	assert.throws(() => loadConfig({ PORT: "70000" }), /PORT/);
 });
+
+test("reads DATABASE_URL and treats empty as not set", () => {
+	assert.equal(loadConfig({}).DATABASE_URL, undefined);
+	assert.equal(loadConfig({ DATABASE_URL: " " }).DATABASE_URL, undefined);
+	assert.equal(
+		loadConfig({ DATABASE_URL: "postgres://u:p@db:5432/x" }).DATABASE_URL,
+		"postgres://u:p@db:5432/x",
+	);
+});

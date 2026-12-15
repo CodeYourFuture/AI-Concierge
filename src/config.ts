@@ -21,6 +21,7 @@ const optionalText = z.preprocess(
 const envSchema = z.object({
 	PORT: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).max(65_535).default(3000)),
 	GEMINI_API_KEY: optionalText,
+	DATABASE_URL: optionalText,
 	GEMINI_MODEL: optionalText.transform((value) => value ?? DEFAULT_GEMINI_MODEL),
 	LIVE_WEBSITE_URLS: optionalText.transform((value): readonly string[] => {
 		const urls = value?.split(",").map((url) => url.trim()).filter(Boolean) ?? [];
