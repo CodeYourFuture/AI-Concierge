@@ -22,5 +22,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 COPY migrations ./migrations
-CMD ["sh", "-c", "if [ -n \"$DATABASE_URL\" ]; then npm run migrate; fi && node dist/server.js"]
+CMD ["sh", "-c", "if [ -n \"$DATABASE_URL\" ]; then npm run migrate; fi && exec node dist/server.js"]
 

@@ -24,6 +24,7 @@ cp .env.example .env
 | `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model to call. |
 | `PORT` | No | `3000` | Port the server listens on. |
 | `LIVE_WEBSITE_URLS` | No | `https://codeyourfuture.io/train-with-us/` | Comma-separated codeyourfuture.io pages used for start-date questions. |
+| `DATABASE_URL` | No | (none) | Postgres connection string. Optional until the database is used. When set, migrations run at container start. Local: `postgres://postgres:postgres@localhost:5433/concierge` |
 
 All settings are read and checked in one place, `src/config.ts`. If a value is invalid (for example `PORT=abc`), the server stops at startup with a message naming the bad setting.
 
@@ -65,5 +66,3 @@ Run the live FAQ evaluation (requires a configured Gemini API key):
 ```sh
 npm run evaluate:faq
 ```
-
-| `DATABASE_URL` | No | (none) | Postgres connection string. Needed once the database is used (migrations run at container start when it's set). |
