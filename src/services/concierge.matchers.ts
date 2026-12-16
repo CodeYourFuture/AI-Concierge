@@ -1,4 +1,5 @@
-import type { ChatMessage, ConciergeReply } from "../types/concierge.js";
+import type { ChatMessage, ConciergeOutcome } from "../types/concierge.js";
+import { cannedReply } from "../utils/stateMachine.js";
 import { 
   CONCIERGE_INTRO_REPLY, 
   GREETING_REPLY, 
@@ -6,13 +7,13 @@ import {
   FOLLOW_UP_CLARIFICATION_REPLY
 } from "./concierge.prompts.js";
 
-function fixedReply(reply: string): ConciergeReply {
-  return {
+function fixedReply(reply: string): ConciergeOutcome {
+  return cannedReply({
     reply,
     confidence: 1,
     topic: "learning-support",
     handoff: false,
-  };
+  });
 }
 
 export type ConversationAudience = "trainee" | "volunteer";
@@ -58,49 +59,49 @@ function getExplicitAudience(
 }
 
 /** Applies narrow policy boundaries the FAQs don't leave to model interpretation. */
-export function getPolicyBoundaryReply(message: string): ConciergeReply | undefined {
+export function getPolicyBoundaryReply(message: string): ConciergeOutcome | undefined {
   const cleanMessage = message.toLowerCase();
   const mentionsDevice = /\b(laptop|computer|tablet|device|itp)\b/.test(cleanMessage);
 
   if (/\b(tablet|ipad)\b/.test(cleanMessage)
     && /\b(?:instead of|rather than|use|work on|compatible)\b/.test(cleanMessage)) {
-    return {
+    return cannedReply({
       reply: "The Trainee FAQ says you need a laptop or computer for Intro to Digital, but it does not say whether a tablet is compatible.",
       confidence: 1,
       topic: "cyf-training",
       handoff: false,
-    };
+    });
   }
 
   if ((mentionsDevice || /\btechnical problems?\b/.test(cleanMessage))
     && /\b(?:broken|faulty|stop(?:s|ped) working|not working|technical problems?|technical issues?|repair|fix)\b/.test(cleanMessage)) {
-    return {
+    return cannedReply({
       reply: `The Trainee FAQ doesn't specify what to do or who to contact ${
         mentionsDevice ? "if a CYF laptop has a technical problem" : "for technical problems"
       }. Please contact CYF through its official website or Signposts for current support.`,
       confidence: 1,
       topic: "learning-support",
       handoff: true,
-    };
+    });
   }
 
   const asksAboutChildAttendance = /\b(bab(?:y|ies)|child(?:ren)?|kids?|infants?|toddlers?)\b/.test(cleanMessage)
     && /\b(?:bring|attend|come|join|take|allowed|permitted)\b/.test(cleanMessage)
     && /\b(?:class(?:es)?|session|lesson|course|in person)\b/.test(cleanMessage);
   if (asksAboutChildAttendance) {
-    return {
+    return cannedReply({
       reply: "The Trainee FAQ doesn't say whether babies or children may attend classes. Its childcare-expense rules are separate and don't confirm permission to bring a child. Please check with the Pastoral team about your circumstances before attending.",
       confidence: 1,
       topic: "learning-support",
       handoff: true,
-    };
+    });
   }
 
   return undefined;
 }
 
 /** Returns deterministic responses to social turns and questions about the concierge itself. */
-export function getConversationalReply(message: string): ConciergeReply | undefined {
+export function getConversationalReply(message: string): ConciergeOutcome | undefined {
   const cleanMessage = message.trim().toLowerCase();
   
   if (/^(hi|hello|hey|hiya|good morning|good afternoon|good evening)(\s+there)?[\s!.,?]*$/.test(cleanMessage)) {
@@ -124,7 +125,7 @@ export function getConversationalReply(message: string): ConciergeReply | undefi
 export function getNoEvidenceReply(
   message: string,
   history: readonly ChatMessage[],
-): ConciergeReply | undefined {
+): ConciergeOutcome | undefined {
   const isContextDependentFollowUp = history.length > 0
     && message.split(" ").length <= 12
     && /\b(it|that|there|them|those|more|which one|what about|and then)\b/.test(message);

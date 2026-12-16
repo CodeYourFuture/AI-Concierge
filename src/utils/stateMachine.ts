@@ -1,4 +1,4 @@
-import type { ConciergeReply } from "../types/concierge.js";
+import type { ConciergeOutcome, ConciergeReply } from "../types/concierge.js";
 
 export const CONFIDENCE_THRESHOLD = 0.78;
 
@@ -35,28 +35,39 @@ export function logFallback(
 }
 
 /** Routes uncertain, unsafe, or out-of-scope answers to support. */
-export function routeAssessment(assessment: ModelAssessment): ConciergeReply {
-	if (getAssessmentFallbackReasons(assessment).length > 0) {
+export function routeAssessment(assessment: ModelAssessment): ConciergeOutcome {
+	const fallbackReasons = getAssessmentFallbackReasons(assessment);
+	if (fallbackReasons.length > 0) {
 		return {
 			reply: HUMAN_HANDOFF_REPLY,
 			confidence: assessment.confidence,
 			topic: assessment.topic,
 			handoff: true,
+			meta: { source: "fallback", fallbackReasons },
 		};
 	}
 
 	return {
-		...assessment,
+		reply: assessment.reply,
+		confidence: assessment.confidence,
+		topic: assessment.topic,
 		handoff: false,
+		meta: { source: "model", fallbackReasons: [] },
 	};
 }
 
 /** Creates the fixed support response used when no safe model answer is available. */
-export function safeFallback(): ConciergeReply {
+export function safeFallback(fallbackReasons: readonly string[] = []): ConciergeOutcome {
 	return {
 		reply: HUMAN_HANDOFF_REPLY,
 		confidence: 0,
 		topic: "learning-support",
 		handoff: true,
+		meta: { source: "fallback", fallbackReasons },
 	};
+}
+
+/** Marks a fixed reply as canned, so logs can tell it apart from model answers and fallbacks. */
+export function cannedReply(reply: ConciergeReply): ConciergeOutcome {
+	return { ...reply, meta: { source: "canned", fallbackReasons: [] } };
 }

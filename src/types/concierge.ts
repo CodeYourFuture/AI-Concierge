@@ -39,3 +39,21 @@ export interface ChatApiResponse {
 	readonly piiRedacted: boolean;
 	readonly result: ConciergeReply;
 }
+
+/** Where a reply came from: a Gemini answer, a fixed (canned) reply, or the human-support fallback. */
+export type ReplySource = "model" | "canned" | "fallback";
+
+/** Internal details about a reply. Logged by the server, never sent to the browser. */
+export interface ReplyMeta {
+	readonly source: ReplySource;
+	/** Why a fallback was used, e.g. ["daily_spend_cap_reached"]. Empty for model and canned replies. */
+	readonly fallbackReasons: readonly string[];
+	/** What the Gemini call cost, when one was made. */
+	readonly costUsd?: number;
+	readonly tokens?: { readonly input: number; readonly output: number };
+}
+
+/** A reply plus its internal metadata. The server strips `meta` before responding. */
+export interface ConciergeOutcome extends ConciergeReply {
+	readonly meta: ReplyMeta;
+}
