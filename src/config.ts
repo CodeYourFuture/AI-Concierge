@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 /** The one place the default Gemini model is written down. */
@@ -11,6 +12,13 @@ export const HISTORY_MAX_MESSAGE_CHARS = 2000;
 
 /** Pages read for live start-date evidence when LIVE_WEBSITE_URLS is not set. */
 export const DEFAULT_LIVE_WEBSITE_URLS: readonly string[] = ["https://codeyourfuture.io/train-with-us/"];
+
+/**
+ * Multiplies maxOutputTokens when reserving spend before a Gemini call.
+ * Thinking tokens can go past maxOutputTokens, so the reservation assumes up to twice as many.
+ * A code decision, not a deployment setting.
+ */
+export const OUTPUT_SAFETY_FACTOR = 2;
 
 /** Turns "" or "   " into undefined, so an empty line in .env counts as "not set". */
 const optionalText = z.preprocess(
@@ -26,8 +34,23 @@ const envSchema = z.object({
 		const urls = value?.split(",").map((url) => url.trim()).filter(Boolean) ?? [];
 		return urls.length > 0 ? urls : DEFAULT_LIVE_WEBSITE_URLS;
 	}),
-	// Planned settings get added here when their feature lands, e.g.
-	// NOTION_TOKEN (#42), RATE_LIMIT_PER_MIN and DAILY_SPEND_CAP_USD (#44).
+	// Per-client limits on POST /api/chat.
+	RATE_LIMIT_PER_MIN: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).default(20)),
+	RATE_LIMIT_PER_DAY: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).default(300)),
+	// How many X-Forwarded-For entries our own proxies add. 0 ignores forwarding headers.
+	TRUSTED_PROXY_HOPS: optionalText.pipe(z.coerce.number<string | undefined>().int().min(0).max(3).default(0)),
+	PROXY_DIAGNOSTICS: optionalText
+		.pipe(z.enum(["true", "false"]).optional())
+		.transform((value) => value === "true"),
+	// Daily Gemini spend cap for the whole app. There is no "0 means off".
+	DAILY_SPEND_CAP_USD: optionalText.pipe(z.coerce.number<string | undefined>().positive().default(5)),
+	GEMINI_INPUT_USD_PER_MTOK: optionalText.pipe(z.coerce.number<string | undefined>().min(0).default(1.5)),
+	GEMINI_OUTPUT_USD_PER_MTOK: optionalText.pipe(z.coerce.number<string | undefined>().min(0).default(7.5)),
+	// Where the daily spend total is saved. Unset means memory only.
+	SPEND_STATE_FILE: optionalText.refine(
+		(value) => value === undefined || isAbsolute(value),
+		{ message: "must be an absolute path" },
+	),
 });
 
 export type AppConfig = Readonly<z.infer<typeof envSchema>>;
