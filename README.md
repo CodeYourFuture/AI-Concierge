@@ -25,7 +25,7 @@ cp .env.example .env
 | `PORT` | No | `3000` | Port the server listens on. |
 | `LIVE_WEBSITE_URLS` | No | `https://codeyourfuture.io/train-with-us/` | Comma-separated codeyourfuture.io pages used for start-date questions. |
 
-All settings are read and checked in one place, `src/config.ts`. If a value is invalid (for example `PORT=abc`), the server stops at startup with a message naming the bad setting.
+All settings are read and checked in `src/config.ts`, and an invalid value stops the server at startup with a message naming the bad setting.
 
 Then run the app:
 
@@ -50,6 +50,16 @@ The actual runtime flow is:
 - The prompt includes only the retrieved evidence (default mode) or the full FAQ text in evaluation mode. The default production path uses retrieved context, not the full document.
 - The model must return structured JSON matching a schema with `reply`, `confidence`, `topic`, and `handoff`.
 - Unsupported topics, low confidence (< 0.78), explicit handoff flags, or Gemini failures route to a fixed human-support reply.
+- Each client is rate-limited, and Gemini spend has a daily cap. See [Limits, costs and privacy](#limits-costs-and-privacy).
+
+## Limits, costs and privacy
+
+What to know when working on the code. The operational detail is in `docs/`.
+
+- **Rate limits apply locally too.** After 20 chat messages in a minute you get a `429` with a countdown in the page. `GET /health` and static files are never limited. See [docs/limits-and-costs.md](docs/limits-and-costs.md).
+- **Gemini spend has a best-effort daily cap.** Each call reserves its worst-case cost first; at the cap, questions get the human-support reply. Locally the total is kept in memory and resets on restart. See [docs/limits-and-costs.md](docs/limits-and-costs.md).
+- **Client identity is personal data.** Clients are told apart by a salted hash of their IP, which is still personal data under UK GDPR. Raw IP addresses are handled only in `src/security/clientKey.ts`; nothing logs them, the client keys or message text. See [docs/privacy.md](docs/privacy.md).
+- **Proxy settings matter only when deployed.** Leave `TRUSTED_PROXY_HOPS` at `0` locally. See [docs/proxy-setup.md](docs/proxy-setup.md).
 
 ## Useful commands
 
@@ -65,3 +75,10 @@ Run the live FAQ evaluation (requires a configured Gemini API key):
 ```sh
 npm run evaluate:faq
 ```
+
+## Documentation
+
+- [docs/configuration.md](docs/configuration.md): every setting, with defaults
+- [docs/limits-and-costs.md](docs/limits-and-costs.md): per-client limits, the daily spend cap, keeping the total across restarts, logs
+- [docs/privacy.md](docs/privacy.md): how clients are identified, and what that means under UK GDPR
+- [docs/proxy-setup.md](docs/proxy-setup.md): getting the real client IP behind Coolify, and the staging proxy check
