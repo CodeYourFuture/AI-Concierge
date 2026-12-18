@@ -70,7 +70,7 @@ async function startApp(t: TestContext, options: AppOptions = {}) {
 			: new ConciergeService(gemini, traineeFaq, volunteerFaq, "fake-model", undefined, spendTracker),
 		rateLimiter: new RateLimiter({ perMinute: options.perMinute ?? 100, perDay: options.perDay ?? 1_000 }),
 		trustedProxyHops: options.trustedProxyHops ?? 0,
-		trustedProxies: options.trustedProxies === undefined ? undefined : createTrustedProxies(options.trustedProxies),
+		trustedProxies: createTrustedProxies(options.trustedProxies ?? ["127.0.0.1/32"]),
 		spendTracker,
 		approvedFaqEmails: extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`),
 		publicRoot: join(root, "public"),

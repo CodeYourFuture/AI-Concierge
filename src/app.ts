@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
 import { extname, join } from "node:path";
 import { z } from "zod";
-import { clientKeyFor, type RequestLike } from "./security/clientKey.js";
+import { clientKeyFor, type RequestLike, type TrustedProxies } from "./security/clientKey.js";
 import type { RateLimiter, RateLimitKind } from "./security/rateLimiter.js";
 import { sanitizeHistory, unavailableReply } from "./services/concierge.js";
 import { getConversationalReply } from "./services/concierge.matchers.js";
@@ -77,6 +77,8 @@ export interface AppDependencies {
   readonly rateLimiter: RateLimiter;
   /** TRUSTED_PROXY_HOPS. */
   readonly trustedProxyHops: number;
+  /** Explicit TRUSTED_PROXIES matcher. No proxy addresses are trusted by default. */
+  readonly trustedProxies?: TrustedProxies | undefined;
   readonly spendTracker?: SpendTracker | undefined;
   /** Email addresses from the FAQs that a reply may contain. */
   readonly approvedFaqEmails: readonly string[];
@@ -238,7 +240,7 @@ export function createRequestHandler(deps: AppDependencies): RequestListener {
     deps.proxyDiagnostics?.(request);
 
     // Checked before the body is read, so a blocked request costs almost nothing.
-    const limit = deps.rateLimiter.check(clientKeyFor(request, deps.trustedProxyHops));
+    const limit = deps.rateLimiter.check(clientKeyFor(request, deps.trustedProxyHops, undefined, deps.trustedProxies));
     let result: ChatResult;
     if (!limit.allowed) {
       sendJson(

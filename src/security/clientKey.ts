@@ -15,6 +15,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { BlockList, isIP } from "node:net";
+import { DEFAULT_TRUSTED_PROXIES } from "../config.js";
 
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
@@ -56,8 +57,13 @@ export function toClientKey(ip: string): string {
 }
 
 /** The client key for a request: getClientIp, then toClientKey. The IP never leaves this module. */
-export function clientKeyFor(request: RequestLike, trustedProxyHops: number, now: number = Date.now()): string {
-	return toClientKey(getClientIp(request, trustedProxyHops, now) ?? "unknown");
+export function clientKeyFor(
+	request: RequestLike,
+	trustedProxyHops: number,
+	now: number = Date.now(),
+	trustedProxies: TrustedProxies = defaultTrustedProxies,
+): string {
+	return toClientKey(getClientIp(request, trustedProxyHops, now, trustedProxies) ?? "unknown");
 }
 
 function keyMaterial(ip: string): string {
@@ -96,6 +102,32 @@ function expandGroups(part: string): string[] {
 // Finding the client's IP behind our proxies
 // ---------------------------------------------------------------------------
 
+/** The addresses of our own proxies (TRUSTED_PROXIES). */
+export interface TrustedProxies {
+	has(ip: string): boolean;
+}
+
+/** Builds a TrustedProxies matcher from IPs and CIDR ranges (already checked by config.ts). */
+export function createTrustedProxies(entries: readonly string[]): TrustedProxies {
+	const list = new BlockList();
+	for (const entry of entries) {
+		const [address = "", prefix] = entry.split("/");
+		const type = isIP(address) === 6 ? "ipv6" : "ipv4";
+		if (prefix === undefined) list.addAddress(address, type);
+		else list.addSubnet(address, Number(prefix), type);
+	}
+	return {
+		has(ip) {
+			const address = normalizeAddress(ip);
+			if (address === undefined) return false;
+			const withoutZone = address.split("%")[0] ?? address;
+			return list.check(withoutZone, isIP(withoutZone) === 6 ? "ipv6" : "ipv4");
+		},
+	};
+}
+
+const defaultTrustedProxies = createTrustedProxies(DEFAULT_TRUSTED_PROXIES);
+
 let invalidHeaderCount = 0;
 let invalidHeaderLoggedAt = Number.NEGATIVE_INFINITY;
 
@@ -103,24 +135,38 @@ let invalidHeaderLoggedAt = Number.NEGATIVE_INFINITY;
  * The client's IP address, or undefined if not even the socket has one.
  *
  * With trustedProxyHops = 0, forwarding headers are ignored and the socket address is used.
+ * They are also ignored when the connection does not come from one of our trusted proxies, so a
+ * request that reaches the app directly cannot choose its own address.
+ * No proxy addresses are trusted unless TRUSTED_PROXIES is explicitly configured.
+ *
  * Otherwise X-Forwarded-For is read from the right: each of our proxies appends the address that
- * connected to it, so the entry `trustedProxyHops` from the end is the one our first proxy saw.
- * Anything to its left was written by the client and is never trusted.
+ * connected to it. Walking up to `trustedProxyHops` entries from the end, the first address that is
+ * not a trusted proxy is the client; after `trustedProxyHops` entries we stop and use that one.
+ * Anything further left was written by the client and is never trusted.
  *
  * X-Real-IP, Forwarded, CF-Connecting-IP and True-Client-IP are never read: a client can send
  * all of them, and one counting rule is easier to reason about than several.
  *
- * A missing, malformed or too-short header falls back to the socket address and is counted as a
- * proxy_header_invalid warning, logged at most once a minute and without any values.
+ * A missing, malformed or too-short header from a trusted proxy falls back to the socket address and
+ * is counted as a proxy_header_invalid warning, logged at most once a minute and without any values.
  */
-export function getClientIp(request: RequestLike, trustedProxyHops: number, now: number = Date.now()): string | undefined {
+export function getClientIp(
+	request: RequestLike,
+	trustedProxyHops: number,
+	now: number = Date.now(),
+	trustedProxies: TrustedProxies = defaultTrustedProxies,
+): string | undefined {
 	const socketAddress = normalizeAddress(request.socket.remoteAddress);
 	if (trustedProxyHops <= 0) return socketAddress;
+	if (socketAddress === undefined || !trustedProxies.has(socketAddress)) return socketAddress;
 
 	const entries = forwardedEntries(request.headers["x-forwarded-for"]);
-	if (entries !== undefined && entries.length >= trustedProxyHops) {
-		const chosen = normalizeAddress(entries[entries.length - trustedProxyHops]);
-		if (chosen !== undefined) return chosen;
+	if (entries !== undefined) {
+		for (let hop = 1; hop <= trustedProxyHops; hop += 1) {
+			const candidate = normalizeAddress(entries[entries.length - hop]);
+			if (candidate === undefined) break;
+			if (hop === trustedProxyHops || !trustedProxies.has(candidate)) return candidate;
+		}
 	}
 
 	noteInvalidHeader(now);
@@ -211,6 +257,8 @@ export function describeAddress(ip: string | undefined): AddressKind {
 
 export interface ProxyDiagnosticsOptions {
 	readonly enabled: boolean;
+	/** When given, each line also says whether the connecting address is a trusted proxy. */
+	readonly trustedProxies?: TrustedProxies;
 	readonly limit?: number;
 	readonly log?: (message: string, details: Readonly<Record<string, unknown>>) => void;
 }
@@ -238,6 +286,9 @@ export function createProxyDiagnostics(options: ProxyDiagnosticsOptions): (reque
 			xffEntries: entries.length,
 			xffEntryKinds: entries.slice(0, MAX_FORWARDED_ENTRIES).map((entry) => describeAddress(entry)),
 			socketKind: describeAddress(request.socket.remoteAddress),
+			...(options.trustedProxies === undefined
+				? {}
+				: { socketTrusted: options.trustedProxies.has(request.socket.remoteAddress ?? "") }),
 			hasXRealIp: request.headers["x-real-ip"] !== undefined,
 			hasForwarded: request.headers.forwarded !== undefined,
 			hasCfConnectingIp: request.headers["cf-connecting-ip"] !== undefined,

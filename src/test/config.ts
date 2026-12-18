@@ -3,6 +3,7 @@ import test from "node:test";
 import {
 	DEFAULT_GEMINI_MODEL,
 	DEFAULT_LIVE_WEBSITE_URLS,
+	DEFAULT_TRUSTED_PROXIES,
 	loadConfig,
 	OUTPUT_SAFETY_FACTOR,
 } from "../config.js";
@@ -49,6 +50,7 @@ const LIMIT_SETTINGS = [
 	"RATE_LIMIT_PER_MIN",
 	"RATE_LIMIT_PER_DAY",
 	"TRUSTED_PROXY_HOPS",
+	"TRUSTED_PROXIES",
 	"PROXY_DIAGNOSTICS",
 	"DAILY_SPEND_CAP_USD",
 	"GEMINI_INPUT_USD_PER_MTOK",
@@ -86,6 +88,7 @@ test("reads and tidies real rate-limit and spend values", () => {
 		RATE_LIMIT_PER_MIN: " 5 ",
 		RATE_LIMIT_PER_DAY: "50",
 		TRUSTED_PROXY_HOPS: "2",
+		TRUSTED_PROXIES: "10.0.0.0/8,198.51.100.0/24",
 		PROXY_DIAGNOSTICS: "true",
 		DAILY_SPEND_CAP_USD: "0.01",
 		GEMINI_INPUT_USD_PER_MTOK: "0",
@@ -135,7 +138,7 @@ test("rejects negative or non-numeric token prices", () => {
 
 test("only accepts 0 to 3 trusted proxy hops", () => {
 	assert.equal(loadConfig({ TRUSTED_PROXY_HOPS: "0" }).TRUSTED_PROXY_HOPS, 0);
-	assert.equal(loadConfig({ TRUSTED_PROXY_HOPS: "3" }).TRUSTED_PROXY_HOPS, 3);
+	assert.equal(loadConfig({ TRUSTED_PROXY_HOPS: "3", TRUSTED_PROXIES: "10.0.0.0/8" }).TRUSTED_PROXY_HOPS, 3);
 	for (const value of ["9", "4", "-1", "1.5", "abc"]) {
 		assert.throws(
 			() => loadConfig({ TRUSTED_PROXY_HOPS: value }),
@@ -172,4 +175,37 @@ test("lists every bad limit setting in one error", () => {
 			return true;
 		},
 	);
+});
+
+test("trusts no proxies by default", () => {
+	assert.deepEqual(loadConfig({}).TRUSTED_PROXIES, DEFAULT_TRUSTED_PROXIES);
+	assert.deepEqual(DEFAULT_TRUSTED_PROXIES, []);
+});
+
+test("requires explicit trusted proxies when proxy hops are enabled", () => {
+	assert.throws(
+		() => loadConfig({ TRUSTED_PROXY_HOPS: "1" }),
+		/- TRUSTED_PROXIES: must list trusted proxy IPs or CIDR ranges/,
+	);
+	assert.deepEqual(
+		loadConfig({ TRUSTED_PROXY_HOPS: "1", TRUSTED_PROXIES: "10.0.0.0/8" }).TRUSTED_PROXIES,
+		["10.0.0.0/8"],
+	);
+});
+
+test("reads TRUSTED_PROXIES as IP addresses and CIDR ranges", () => {
+	assert.deepEqual(
+		loadConfig({ TRUSTED_PROXIES: " 10.0.0.0/8 , 2001:db8::/32,, 198.51.100.20 " }).TRUSTED_PROXIES,
+		["10.0.0.0/8", "2001:db8::/32", "198.51.100.20"],
+	);
+});
+
+test("rejects TRUSTED_PROXIES entries that are not IPs or CIDR ranges", () => {
+	for (const value of ["abc", "10.0.0.0/33", "::1/129", "10.0.0.0/8/1", "10.0.0.0/", "999.1.1.1", ", ,"]) {
+		assert.throws(
+			() => loadConfig({ TRUSTED_PROXIES: value }),
+			/- TRUSTED_PROXIES:/,
+			`TRUSTED_PROXIES=${value} should be rejected`,
+		);
+	}
 });
