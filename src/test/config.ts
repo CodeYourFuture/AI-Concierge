@@ -167,3 +167,12 @@ test("rejects TRUSTED_PROXIES entries that are not IPs or CIDR ranges", () => {
 		);
 	}
 });
+
+test("reads DATABASE_URL and treats empty as not set", () => {
+	assert.equal(loadConfig({}).DATABASE_URL, undefined);
+	assert.equal(loadConfig({ DATABASE_URL: " " }).DATABASE_URL, undefined);
+	assert.equal(
+		loadConfig({ DATABASE_URL: "postgres://u:p@db:5432/x" }).DATABASE_URL,
+		"postgres://u:p@db:5432/x",
+	);
+});
