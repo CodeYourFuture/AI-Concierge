@@ -8,7 +8,6 @@ import {
 	FileSpendStore,
 	MemorySpendStore,
 	SpendTracker,
-	type SpendLogger,
 	type SpendStore,
 	type SpendTrackerOptions,
 } from "../services/spendTracker.js";
@@ -23,28 +22,23 @@ interface LogLine {
 	readonly details: Readonly<Record<string, unknown>>;
 }
 
-function captureLogger(): { logger: SpendLogger; lines: LogLine[] } {
-	const lines: LogLine[] = [];
-	return {
-		lines,
-		logger: {
-			info: (message, details) => lines.push({ level: "info", message, details }),
-			warn: (message, details) => lines.push({ level: "warn", message, details }),
-			error: (message, details) => lines.push({ level: "error", message, details }),
-		},
+// The tracker logs to the console; each makeTracker() starts a fresh capture.
+let lines: LogLine[] = [];
+for (const [level, method] of [["info", "log"], ["warn", "warn"], ["error", "error"]] as const) {
+	console[method] = (message: string, details: Readonly<Record<string, unknown>>) => {
+		lines.push({ level, message, details });
 	};
 }
 
 function makeTracker(options: Partial<SpendTrackerOptions> = {}) {
 	let now = START;
-	const { logger, lines } = captureLogger();
+	lines = [];
 	const store = options.store ?? new MemorySpendStore();
 	const tracker = new SpendTracker({
 		capUsd: 5,
 		prices: ONE_DOLLAR_PRICES,
 		store,
 		now: () => now,
-		logger,
 		...options,
 	});
 	return {
@@ -64,6 +58,12 @@ function spend(tracker: SpendTracker, usd: number): void {
 	tracker.settle(reservation, { promptTokenCount: 0, candidatesTokenCount: Math.round(usd * 1e6) });
 }
 
+/** No more calls today: the cap is used up, or the tracker failed closed. */
+function capReached(tracker: SpendTracker): boolean {
+	const { committedUsd, reservedUsd, capUsd, failedClosed } = tracker.snapshot();
+	return failedClosed || committedUsd + reservedUsd >= capUsd - 1e-9;
+}
+
 function tempDir(): string {
 	return mkdtempSync(join(tmpdir(), "spend-tracker-test-"));
 }
@@ -75,16 +75,21 @@ function messages(lines: readonly LogLine[]): string[] {
 // --- Cost maths and estimates ---
 
 test("costs input and output at the configured prices, counting thinking as output", () => {
-	const { tracker } = makeTracker({ prices: { inputUsdPerMTok: 1.5, outputUsdPerMTok: 7.5 } });
-	const record = tracker.costOf({
+	const { tracker } = makeTracker({ capUsd: 20, prices: { inputUsdPerMTok: 1.5, outputUsdPerMTok: 7.5 } });
+	const settle = (usage: Parameters<SpendTracker["settle"]>[1]) => {
+		const reservation = tracker.reserve(9);
+		assert.ok(reservation);
+		return tracker.settle(reservation, usage);
+	};
+	const record = settle({
 		promptTokenCount: 1_000_000,
 		toolUsePromptTokenCount: 0,
 		candidatesTokenCount: 200_000,
 		thoughtsTokenCount: 800_000,
 	});
-	assert.deepEqual(record.tokens, { input: 1_000_000, output: 1_000_000 });
-	assert.equal(record.costUsd, 1.5 + 7.5);
-	assert.equal(tracker.costOf({ promptTokenCount: 10, toolUsePromptTokenCount: 5 }).tokens?.input, 15);
+	assert.deepEqual(record?.tokens, { input: 1_000_000, output: 1_000_000 });
+	assert.equal(record?.costUsd, 1.5 + 7.5);
+	assert.equal(settle({ promptTokenCount: 10, toolUsePromptTokenCount: 5 })?.tokens?.input, 15);
 });
 
 test("estimates input as characters / 3 (rounded up) and output with the safety factor", () => {
@@ -193,11 +198,11 @@ test("a reservation is settled or released exactly once", () => {
 	assert.equal(tracker.snapshot().reservedUsd, 0, "not released twice");
 });
 
-test("isCapReached reports a used-up cap", () => {
+test("a used-up cap refuses even the smallest reservation", () => {
 	const { tracker } = makeTracker({ capUsd: 0.02 });
-	assert.equal(tracker.isCapReached(), false);
+	assert.equal(capReached(tracker), false);
 	spend(tracker, 0.02);
-	assert.equal(tracker.isCapReached(), true);
+	assert.equal(capReached(tracker), true);
 	assert.equal(tracker.reserve(0.000001), undefined);
 });
 
@@ -206,10 +211,10 @@ test("isCapReached reports a used-up cap", () => {
 test("a new UTC day starts the total again from 0", () => {
 	const { tracker, setNow } = makeTracker({ capUsd: 0.05 });
 	spend(tracker, 0.05);
-	assert.equal(tracker.isCapReached(), true);
+	assert.equal(capReached(tracker), true);
 
 	setNow(Date.UTC(2026, 11, 15, 0, 0, 1));
-	assert.equal(tracker.isCapReached(), false);
+	assert.equal(capReached(tracker), false);
 	assert.deepEqual(tracker.snapshot(), {
 		day: "2026-12-15",
 		committedUsd: 0,
@@ -258,9 +263,7 @@ test("logs the 50%, 80% and 100% thresholds once each per day", () => {
 // --- Stores and restarts ---
 
 test("memory-only storage keeps nothing across a new store", () => {
-	const store = new MemorySpendStore();
-	assert.equal(store.persistent, false);
-	const { tracker } = makeTracker({ store });
+	const { tracker } = makeTracker({ store: new MemorySpendStore() });
 	spend(tracker, 1);
 	assert.equal(makeTracker({ store: new MemorySpendStore() }).tracker.snapshot().committedUsd, 0);
 });
@@ -292,7 +295,7 @@ test("a state file from an earlier day starts today at 0", (t) => {
 
 	const { tracker } = makeTracker({ store: new FileSpendStore(file) });
 	assert.equal(tracker.snapshot().committedUsd, 0);
-	assert.equal(tracker.isCapReached(), false);
+	assert.equal(capReached(tracker), false);
 	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { day: "2026-12-14", committedUsd: 0 });
 });
 
@@ -303,7 +306,7 @@ test("a missing state file is a first boot and starts at 0", (t) => {
 
 	const { tracker, lines } = makeTracker({ store: new FileSpendStore(file) });
 	assert.equal(tracker.snapshot().committedUsd, 0);
-	assert.equal(tracker.isCapReached(), false);
+	assert.equal(capReached(tracker), false);
 	assert.deepEqual(lines, []);
 	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { day: "2026-12-14", committedUsd: 0 });
 });
@@ -316,7 +319,7 @@ test("a corrupt state file fails closed and is left untouched", (t) => {
 	for (const content of ["{not json", JSON.stringify({ day: "yesterday", committedUsd: 1 }), JSON.stringify({ day: "2026-12-14", committedUsd: -1 }), ""]) {
 		writeFileSync(file, content);
 		const { tracker, lines } = makeTracker({ store: new FileSpendStore(file) });
-		assert.equal(tracker.isCapReached(), true, `content ${JSON.stringify(content)}`);
+		assert.equal(capReached(tracker), true, `content ${JSON.stringify(content)}`);
 		assert.equal(tracker.reserve(0.01), undefined);
 		assert.equal(tracker.snapshot().failedClosed, true);
 		assert.ok(lines.some((line) => line.level === "error" && line.message === "[spend] spend_state_unavailable"));
@@ -329,7 +332,7 @@ test("an unreadable state file fails closed", (t) => {
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	// A directory where the file should be cannot be read as a file, whoever runs the tests.
 	const { tracker, lines } = makeTracker({ store: new FileSpendStore(dir) });
-	assert.equal(tracker.isCapReached(), true);
+	assert.equal(capReached(tracker), true);
 	assert.ok(messages(lines).includes("[spend] spend_state_unavailable"));
 });
 
@@ -347,7 +350,7 @@ test("an unwritable state directory fails closed", (t) => {
 		t.skip("root ignores directory permissions");
 		return;
 	}
-	assert.equal(tracker.isCapReached(), true);
+	assert.equal(capReached(tracker), true);
 	assert.equal(tracker.reserve(0.01), undefined);
 	assert.ok(lines.some((line) => line.level === "error" && line.message === "[spend] spend_state_write_failed"));
 });
@@ -355,7 +358,6 @@ test("an unwritable state directory fails closed", (t) => {
 test("a save that fails after start-up fails closed for the rest of the day", () => {
 	let failing = false;
 	const store: SpendStore = {
-		persistent: true,
 		load: () => undefined,
 		save: () => {
 			if (failing) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
@@ -366,7 +368,7 @@ test("a save that fails after start-up fails closed for the rest of the day", ()
 	failing = true;
 	spend(tracker, 0.01);
 
-	assert.equal(tracker.isCapReached(), true);
+	assert.equal(capReached(tracker), true);
 	assert.equal(tracker.reserve(0.01), undefined);
 	assert.deepEqual(lines.find((line) => line.message === "[spend] spend_state_write_failed")?.details, {
 		action: "gemini_calls_paused_until_next_utc_day_or_restart",
@@ -376,7 +378,7 @@ test("a save that fails after start-up fails closed for the rest of the day", ()
 
 	failing = false;
 	setNow(Date.UTC(2026, 11, 15, 0, 0, 1));
-	assert.equal(tracker.isCapReached(), false, "a new UTC day tries again");
+	assert.equal(capReached(tracker), false, "a new UTC day tries again");
 });
 
 test("rejects a cap that is not above 0", () => {
@@ -389,7 +391,6 @@ test("a store that still cannot be written after midnight lets no call through",
 	let failing = false;
 	let saves = 0;
 	const store: SpendStore = {
-		persistent: true,
 		load: () => undefined,
 		save: () => {
 			saves += 1;
@@ -399,7 +400,7 @@ test("a store that still cannot be written after midnight lets no call through",
 	const { tracker, lines, setNow } = makeTracker({ store });
 	failing = true;
 	spend(tracker, 0.01);
-	assert.equal(tracker.isCapReached(), true, "failed closed today");
+	assert.equal(capReached(tracker), true, "failed closed today");
 
 	setNow(Date.UTC(2026, 11, 15, 0, 0, 1));
 	const savesBefore = saves;

@@ -57,7 +57,6 @@ function makeTracker(capUsd = 5) {
 		capUsd,
 		prices: { inputUsdPerMTok: 1, outputUsdPerMTok: 1 },
 		store: new MemorySpendStore(),
-		// The default logger writes to console, which quietly() captures.
 	});
 }
 

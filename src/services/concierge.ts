@@ -273,11 +273,6 @@ export class ConciergeService {
         message: safeErrorMessage(providerError?.message),
       });
       return safeFallback(["model_request_failed"]);
-    } finally {
-      // Safety net: a reservation is never left open. Settling a closed one does nothing.
-      if (reservation !== undefined) {
-        this.spendTracker?.settle(reservation, undefined, "reservation_left_open");
-      }
     }
   }
 }

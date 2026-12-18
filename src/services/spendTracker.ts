@@ -1,17 +1,8 @@
 /**
- * Daily Gemini spend cap for the whole app.
- *
- * Before each Gemini call the caller reserves the call's worst-case cost. Afterwards the reservation
- * is settled against the real cost, or released if Google rejected the call. The rule it keeps:
- *
- *     committedUsd + reservedUsd <= capUsd, always.
- *
- * No locks are needed: reserve() checks and adds with no `await` in between, and Node runs our
- * JavaScript on one thread. This stops holding with two or more copies of the app (see docs/limits-and-costs.md).
- *
- * The day's committed total is saved through a SpendStore so it survives restarts. Reservations are
- * never saved. If the saved state cannot be read or written, the tracker fails closed: it refuses
- * every reservation for the rest of the UTC day.
+ * Daily Gemini spend cap for the whole app. Callers reserve a call's worst-case cost first, then
+ * settle it with the real cost or release it if Google rejected the call. committed + reserved never
+ * exceeds the cap: reserve() has no `await`, and Node runs this on one thread (one app instance only).
+ * Only the day's committed total is saved; if it cannot be read or written, the tracker fails closed.
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { z } from "zod";
@@ -62,13 +53,7 @@ export interface SpendState {
 	readonly committedUsd: number;
 }
 
-// ---------------------------------------------------------------------------
-// Stores
-// ---------------------------------------------------------------------------
-
 export interface SpendStore {
-	/** True when the state survives a restart. */
-	readonly persistent: boolean;
 	/** The saved state, or undefined if nothing was saved yet. Throws if the saved state is unusable. */
 	load(): SpendState | undefined;
 	/** Saves the state. Throws if it cannot. */
@@ -77,7 +62,6 @@ export interface SpendStore {
 
 /** Keeps the state in memory only: it resets when the process restarts. */
 export class MemorySpendStore implements SpendStore {
-	public readonly persistent = false;
 	private state: SpendState | undefined;
 
 	public load(): SpendState | undefined {
@@ -96,7 +80,6 @@ const spendStateSchema = z.object({
 
 /** Keeps the state in a small JSON file, for example on a Coolify volume. */
 export class FileSpendStore implements SpendStore {
-	public readonly persistent = true;
 	private readonly path: string;
 
 	public constructor(path: string) {
@@ -123,22 +106,6 @@ export class FileSpendStore implements SpendStore {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Tracker
-// ---------------------------------------------------------------------------
-
-export interface SpendLogger {
-	info(message: string, details: Readonly<Record<string, unknown>>): void;
-	warn(message: string, details: Readonly<Record<string, unknown>>): void;
-	error(message: string, details: Readonly<Record<string, unknown>>): void;
-}
-
-const consoleLogger: SpendLogger = {
-	info: (message, details) => console.log(message, details),
-	warn: (message, details) => console.warn(message, details),
-	error: (message, details) => console.error(message, details),
-};
-
 export interface SpendTrackerOptions {
 	/** DAILY_SPEND_CAP_USD. */
 	readonly capUsd: number;
@@ -146,7 +113,6 @@ export interface SpendTrackerOptions {
 	readonly store: SpendStore;
 	/** Current time in milliseconds. Injected by tests; defaults to Date.now. */
 	readonly now?: () => number;
-	readonly logger?: SpendLogger;
 }
 
 export class SpendTracker {
@@ -154,7 +120,6 @@ export class SpendTracker {
 	private readonly prices: SpendPrices;
 	private readonly store: SpendStore;
 	private readonly now: () => number;
-	private readonly logger: SpendLogger;
 
 	private day: string;
 	private committedUsd = 0;
@@ -171,7 +136,6 @@ export class SpendTracker {
 		this.prices = options.prices;
 		this.store = options.store;
 		this.now = options.now ?? Date.now;
-		this.logger = options.logger ?? consoleLogger;
 		this.day = utcDay(this.now());
 		this.restore();
 	}
@@ -185,17 +149,14 @@ export class SpendTracker {
 		return this.price(inputTokens, outputTokens);
 	}
 
-	/** The real cost of a call. Thinking is billed as output; cached tokens are priced as normal input. */
-	public costOf(usage: TokenUsage): SpendRecord {
+	/** Thinking is billed as output; cached tokens are priced as normal input. */
+	private costOf(usage: TokenUsage): SpendRecord {
 		const input = (usage.promptTokenCount ?? 0) + (usage.toolUsePromptTokenCount ?? 0);
 		const output = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
 		return { costUsd: this.price(input, output), tokens: { input, output } };
 	}
 
-	/**
-	 * Reserves `estimateUsd` for a call. Returns undefined, so the caller must not call Gemini,
-	 * when the reservation would take committed + reserved past the cap, or when failed closed.
-	 */
+	/** Undefined means do not call Gemini: the cap would be passed, or the tracker failed closed. */
 	public reserve(estimateUsd: number): Reservation | undefined {
 		this.rollOver();
 		const amountUsd = Math.max(0, estimateUsd);
@@ -210,10 +171,8 @@ export class SpendTracker {
 	}
 
 	/**
-	 * Replaces a reservation with the real cost and saves the new total.
-	 * Without usage, the reserved amount is kept as the cost: we know it is an over-estimate.
-	 * `missingReason` names that case in the log (usage_missing by default).
-	 * Returns undefined, and does nothing, if the reservation was already settled or released.
+	 * Commits the real cost and saves the total. Without usage the reserved amount is kept as the cost,
+	 * logged under `missingReason`. Does nothing for a reservation already settled or released.
 	 */
 	public settle(
 		reservation: Reservation,
@@ -225,11 +184,11 @@ export class SpendTracker {
 		let record: SpendRecord;
 		if (usage === undefined || !hasTokenCounts(usage)) {
 			record = { costUsd: reservation.amountUsd };
-			this.logger.warn(`[spend] ${missingReason}`, { keptReservedUsd: round(reservation.amountUsd) });
+			console.warn(`[spend] ${missingReason}`, { keptReservedUsd: round(reservation.amountUsd) });
 		} else {
 			record = this.costOf(usage);
 			if (record.costUsd > reservation.amountUsd + EPSILON_USD) {
-				this.logger.warn("[spend] spend_estimate_exceeded", {
+				console.warn("[spend] spend_estimate_exceeded", {
 					reservedUsd: round(reservation.amountUsd),
 					actualUsd: round(record.costUsd),
 					...record.tokens,
@@ -244,12 +203,6 @@ export class SpendTracker {
 	/** Gives a reservation back, for a call Google rejected (so it was not billed). */
 	public release(reservation: Reservation): void {
 		this.close(reservation);
-	}
-
-	/** True when no more calls are allowed today: the cap is used up, or the tracker failed closed. */
-	public isCapReached(): boolean {
-		this.rollOver();
-		return this.failedClosed || this.committedUsd + this.reservedUsd >= this.capUsd - EPSILON_USD;
 	}
 
 	public snapshot(): SpendSnapshot {
@@ -267,7 +220,7 @@ export class SpendTracker {
 		return (inputTokens / 1e6) * this.prices.inputUsdPerMTok + (outputTokens / 1e6) * this.prices.outputUsdPerMTok;
 	}
 
-	/** Marks a reservation closed and removes it from today's reserved total. False if it was already closed. */
+	/** False if the reservation was already closed. */
 	private close(reservation: Reservation): boolean {
 		if (!this.open.has(reservation)) return false;
 		this.open.delete(reservation);
@@ -306,11 +259,7 @@ export class SpendTracker {
 		this.persist();
 	}
 
-	/**
-	 * Starts a new day at UTC midnight: totals, reservations, threshold logs and a failed-closed state reset.
-	 * The new day is saved straight away, before any call can be reserved, so a store that still
-	 * cannot be written fails closed again without letting a billed call through first.
-	 */
+	/** The new day is saved before any reservation, so a store that still cannot be written fails closed again. */
 	private rollOver(): void {
 		const today = utcDay(this.now());
 		if (today === this.day) return;
@@ -332,7 +281,7 @@ export class SpendTracker {
 
 	private failClosed(reason: string, error: unknown): void {
 		this.failedClosed = true;
-		this.logger.error(`[spend] ${reason}`, {
+		console.error(`[spend] ${reason}`, {
 			action: "gemini_calls_paused_until_next_utc_day_or_restart",
 			errorType: error instanceof Error ? error.name : typeof error,
 			code: (error as NodeJS.ErrnoException | undefined)?.code,
@@ -342,7 +291,7 @@ export class SpendTracker {
 	private logThreshold(percent: number): void {
 		if (this.thresholdsLogged.has(percent)) return;
 		this.thresholdsLogged.add(percent);
-		this.logger.info("[spend] threshold", {
+		console.log("[spend] threshold", {
 			percent,
 			spentTodayUsd: round(this.committedUsd),
 			capUsd: this.capUsd,
