@@ -3,7 +3,6 @@ import test from "node:test";
 import {
 	DEFAULT_GEMINI_MODEL,
 	DEFAULT_LIVE_WEBSITE_URLS,
-	DEFAULT_TRUSTED_PROXIES,
 	loadConfig,
 	OUTPUT_SAFETY_FACTOR,
 } from "../config.js";
@@ -49,9 +48,7 @@ test("fails fast with a clear message for a bad port", () => {
 const LIMIT_SETTINGS = [
 	"RATE_LIMIT_PER_MIN",
 	"RATE_LIMIT_PER_DAY",
-	"TRUSTED_PROXY_HOPS",
 	"TRUSTED_PROXIES",
-	"PROXY_DIAGNOSTICS",
 	"DAILY_SPEND_CAP_USD",
 	"GEMINI_INPUT_USD_PER_MTOK",
 	"GEMINI_OUTPUT_USD_PER_MTOK",
@@ -62,8 +59,7 @@ test("uses safe defaults for rate limits and the spend cap", () => {
 	const config = loadConfig({});
 	assert.equal(config.RATE_LIMIT_PER_MIN, 20);
 	assert.equal(config.RATE_LIMIT_PER_DAY, 300);
-	assert.equal(config.TRUSTED_PROXY_HOPS, 0);
-	assert.equal(config.PROXY_DIAGNOSTICS, false);
+	assert.deepEqual(config.TRUSTED_PROXIES, [], "no proxies are trusted, so X-Forwarded-For is ignored");
 	assert.equal(config.DAILY_SPEND_CAP_USD, 5);
 	assert.equal(config.GEMINI_INPUT_USD_PER_MTOK, 1.5);
 	assert.equal(config.GEMINI_OUTPUT_USD_PER_MTOK, 7.5);
@@ -87,9 +83,7 @@ test("reads and tidies real rate-limit and spend values", () => {
 	const config = loadConfig({
 		RATE_LIMIT_PER_MIN: " 5 ",
 		RATE_LIMIT_PER_DAY: "50",
-		TRUSTED_PROXY_HOPS: "2",
 		TRUSTED_PROXIES: "10.0.0.0/8,198.51.100.0/24",
-		PROXY_DIAGNOSTICS: "true",
 		DAILY_SPEND_CAP_USD: "0.01",
 		GEMINI_INPUT_USD_PER_MTOK: "0",
 		GEMINI_OUTPUT_USD_PER_MTOK: "15",
@@ -97,13 +91,11 @@ test("reads and tidies real rate-limit and spend values", () => {
 	});
 	assert.equal(config.RATE_LIMIT_PER_MIN, 5);
 	assert.equal(config.RATE_LIMIT_PER_DAY, 50);
-	assert.equal(config.TRUSTED_PROXY_HOPS, 2);
-	assert.equal(config.PROXY_DIAGNOSTICS, true);
+	assert.deepEqual(config.TRUSTED_PROXIES, ["10.0.0.0/8", "198.51.100.0/24"]);
 	assert.equal(config.DAILY_SPEND_CAP_USD, 0.01);
 	assert.equal(config.GEMINI_INPUT_USD_PER_MTOK, 0);
 	assert.equal(config.GEMINI_OUTPUT_USD_PER_MTOK, 15);
 	assert.equal(config.SPEND_STATE_FILE, "/app/data/spend.json");
-	assert.equal(loadConfig({ PROXY_DIAGNOSTICS: "false" }).PROXY_DIAGNOSTICS, false);
 });
 
 test("rejects invalid rate limits", () => {
@@ -136,24 +128,6 @@ test("rejects negative or non-numeric token prices", () => {
 	}
 });
 
-test("only accepts 0 to 3 trusted proxy hops", () => {
-	assert.equal(loadConfig({ TRUSTED_PROXY_HOPS: "0" }).TRUSTED_PROXY_HOPS, 0);
-	assert.equal(loadConfig({ TRUSTED_PROXY_HOPS: "3", TRUSTED_PROXIES: "10.0.0.0/8" }).TRUSTED_PROXY_HOPS, 3);
-	for (const value of ["9", "4", "-1", "1.5", "abc"]) {
-		assert.throws(
-			() => loadConfig({ TRUSTED_PROXY_HOPS: value }),
-			/- TRUSTED_PROXY_HOPS:/,
-			`TRUSTED_PROXY_HOPS=${value} should be rejected`,
-		);
-	}
-});
-
-test("only accepts true or false for PROXY_DIAGNOSTICS", () => {
-	for (const value of ["yes", "1", "TRUE"]) {
-		assert.throws(() => loadConfig({ PROXY_DIAGNOSTICS: value }), /- PROXY_DIAGNOSTICS:/);
-	}
-});
-
 test("rejects a relative SPEND_STATE_FILE path", () => {
 	for (const value of ["spend.json", "./data/spend.json", "../spend.json"]) {
 		assert.throws(
@@ -166,30 +140,14 @@ test("rejects a relative SPEND_STATE_FILE path", () => {
 
 test("lists every bad limit setting in one error", () => {
 	assert.throws(
-		() => loadConfig({ DAILY_SPEND_CAP_USD: "0", TRUSTED_PROXY_HOPS: "9", SPEND_STATE_FILE: "spend.json" }),
+		() => loadConfig({ DAILY_SPEND_CAP_USD: "0", TRUSTED_PROXIES: "abc", SPEND_STATE_FILE: "spend.json" }),
 		(error: unknown) => {
 			assert.ok(error instanceof Error);
 			assert.match(error.message, /DAILY_SPEND_CAP_USD/);
-			assert.match(error.message, /TRUSTED_PROXY_HOPS/);
+			assert.match(error.message, /TRUSTED_PROXIES/);
 			assert.match(error.message, /SPEND_STATE_FILE/);
 			return true;
 		},
-	);
-});
-
-test("trusts no proxies by default", () => {
-	assert.deepEqual(loadConfig({}).TRUSTED_PROXIES, DEFAULT_TRUSTED_PROXIES);
-	assert.deepEqual(DEFAULT_TRUSTED_PROXIES, []);
-});
-
-test("requires explicit trusted proxies when proxy hops are enabled", () => {
-	assert.throws(
-		() => loadConfig({ TRUSTED_PROXY_HOPS: "1" }),
-		/- TRUSTED_PROXIES: must list trusted proxy IPs or CIDR ranges/,
-	);
-	assert.deepEqual(
-		loadConfig({ TRUSTED_PROXY_HOPS: "1", TRUSTED_PROXIES: "10.0.0.0/8" }).TRUSTED_PROXIES,
-		["10.0.0.0/8"],
 	);
 });
 

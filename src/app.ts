@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
 import { extname, join } from "node:path";
 import { z } from "zod";
-import { clientKeyFor, type RequestLike, type TrustedProxies } from "./security/clientKey.js";
+import { clientKeyFor, type TrustedProxies } from "./security/clientKey.js";
 import type { RateLimiter, RateLimitKind } from "./security/rateLimiter.js";
 import { sanitizeHistory, unavailableReply } from "./services/concierge.js";
 import { getConversationalReply } from "./services/concierge.matchers.js";
@@ -33,7 +33,6 @@ const staticFiles: Readonly<Record<string, string>> = {
   "/styles.css": "styles.css",
   "/app.js": "app.js",
   "/format.js": "format.js",
-  "/retry.js": "retry.js",
 };
 
 const mimeTypes: Readonly<Record<string, string>> = {
@@ -44,16 +43,13 @@ const mimeTypes: Readonly<Record<string, string>> = {
 
 const CONTENT_SECURITY_POLICY = "default-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
 
-/** What users see when their own per-client limit blocks a message. */
 export const RATE_LIMIT_MESSAGES: Readonly<Record<RateLimitKind, string>> = {
   minute: "You're sending messages a bit fast. Please wait a moment and try again.",
   day: "You've reached the daily message limit. Please try again later.",
 };
 
-/** What users see when Gemini itself returns 429. The provider detail is logged on the server only. */
 export const GEMINI_BUSY_MESSAGE = "The concierge is busy right now. Please try again in a moment.";
 
-/** Anything that can answer a chat message: the ConciergeService, or a fake in tests. */
 export interface ChatResponder {
   reply(history: readonly ChatMessage[], message: string): Promise<ConciergeOutcome>;
 }
@@ -75,17 +71,10 @@ export interface AppDependencies {
   /** Undefined when GEMINI_API_KEY is not set: model answers then use the human-support reply. */
   readonly service: ChatResponder | undefined;
   readonly rateLimiter: RateLimiter;
-  /** TRUSTED_PROXY_HOPS. */
-  readonly trustedProxyHops: number;
-  /** Explicit TRUSTED_PROXIES matcher. No proxy addresses are trusted by default. */
-  readonly trustedProxies?: TrustedProxies | undefined;
+  readonly trustedProxies: TrustedProxies;
   readonly spendTracker?: SpendTracker | undefined;
-  /** Email addresses from the FAQs that a reply may contain. */
   readonly approvedFaqEmails: readonly string[];
   readonly publicRoot: string;
-  /** Called for each chat request; logs header shapes when PROXY_DIAGNOSTICS is on. */
-  readonly proxyDiagnostics?: ((request: RequestLike) => void) | undefined;
-  /** Where [chat] lines go. Defaults to console.log. */
   readonly logChat?: ((line: ChatLogLine) => void) | undefined;
 }
 
@@ -137,7 +126,6 @@ async function serveStatic(publicRoot: string, pathname: string, response: Serve
   response.end(content);
 }
 
-/** What handleChat did, for the [chat] log line. */
 type ChatResult =
   | { readonly status: number; readonly outcome: ConciergeOutcome }
   | { readonly status: number; readonly error: string };
@@ -226,21 +214,16 @@ async function handleChat(
   return { status: 200, outcome: finalResult };
 }
 
-/**
- * Builds the HTTP request handler. Everything it needs is passed in, so tests can run the real
- * handler on port 0 with a fake Gemini client.
- */
+/** Dependencies are passed in so tests can run the real handler with a fake Gemini client. */
 export function createRequestHandler(deps: AppDependencies): RequestListener {
   const logChat = deps.logChat ?? ((line: ChatLogLine) => console.log("[chat]", line));
 
-  /** Rate-limits, answers and logs one chat request. */
   async function chat(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const startedAt = performance.now();
     const requestId = randomUUID();
-    deps.proxyDiagnostics?.(request);
 
     // Checked before the body is read, so a blocked request costs almost nothing.
-    const limit = deps.rateLimiter.check(clientKeyFor(request, deps.trustedProxyHops, undefined, deps.trustedProxies));
+    const limit = deps.rateLimiter.check(clientKeyFor(request, deps.trustedProxies));
     let result: ChatResult;
     if (!limit.allowed) {
       sendJson(

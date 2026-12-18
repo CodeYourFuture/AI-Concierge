@@ -1,40 +1,22 @@
 /**
- * Works out who "a client" is for rate limiting, without keeping IP addresses.
- *
- * The client key is HMAC-SHA256(salt, ip), with IPv6 cut to its /64 first. The salt is random,
- * lives only in this process's memory, is never logged or saved, and is replaced at UTC midnight
- * (Stage 6 schedules that and clears the rate limiter at the same time).
- *
- * Privacy: this is pseudonymisation, not anonymisation. While the salt exists, a key could be
- * linked back to an IP, so keys are still personal data under UK GDPR. They are kept in memory
- * only, for at most about a day, and used only to stop abuse. See docs/privacy.md.
- *
- * Code rule: raw IP addresses are handled only inside this module. Everything else sees the
- * opaque key, and nothing logs either of them.
+ * Client keys for rate limiting: HMAC-SHA256 of the client IP (IPv6 cut to /64) with an in-memory salt
+ * that is never logged or saved and is replaced at UTC midnight. Keys are pseudonymous, so still
+ * personal data under UK GDPR. Raw IPs stay inside this module and are never logged.
  */
 import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { BlockList, isIP } from "node:net";
-import { DEFAULT_TRUSTED_PROXIES } from "../config.js";
 
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 
 /** An X-Forwarded-For list longer than this is treated as malformed. */
-export const MAX_FORWARDED_ENTRIES = 20;
+const MAX_FORWARDED_ENTRIES = 20;
 
-/** How many chat requests PROXY_DIAGNOSTICS describes after start-up. */
-export const PROXY_DIAGNOSTICS_LIMIT = 50;
-
-/** The parts of an incoming request this module reads. */
 export interface RequestLike {
 	readonly headers: IncomingHttpHeaders;
 	readonly socket: { readonly remoteAddress?: string | undefined };
 }
-
-// ---------------------------------------------------------------------------
-// Salt and client keys
-// ---------------------------------------------------------------------------
 
 let salt: Buffer = randomBytes(32);
 
@@ -48,22 +30,13 @@ export function msUntilNextUtcMidnight(now: number = Date.now()): number {
 	return DAY_MS - (((now % DAY_MS) + DAY_MS) % DAY_MS);
 }
 
-/**
- * Turns an IP address into an opaque client key. IPv6 addresses in the same /64 share a key,
- * because one home or phone network usually gets a whole /64.
- */
+/** IPv6 addresses in the same /64 share a key, because one home or phone network usually gets a whole /64. */
 export function toClientKey(ip: string): string {
 	return createHmac("sha256", salt).update(keyMaterial(ip)).digest("base64url");
 }
 
-/** The client key for a request: getClientIp, then toClientKey. The IP never leaves this module. */
-export function clientKeyFor(
-	request: RequestLike,
-	trustedProxyHops: number,
-	now: number = Date.now(),
-	trustedProxies: TrustedProxies = defaultTrustedProxies,
-): string {
-	return toClientKey(getClientIp(request, trustedProxyHops, now, trustedProxies) ?? "unknown");
+export function clientKeyFor(request: RequestLike, trustedProxies: TrustedProxies, now: number = Date.now()): string {
+	return toClientKey(getClientIp(request, trustedProxies, now) ?? "unknown");
 }
 
 function keyMaterial(ip: string): string {
@@ -98,16 +71,11 @@ function expandGroups(part: string): string[] {
 	});
 }
 
-// ---------------------------------------------------------------------------
-// Finding the client's IP behind our proxies
-// ---------------------------------------------------------------------------
-
-/** The addresses of our own proxies (TRUSTED_PROXIES). */
 export interface TrustedProxies {
 	has(ip: string): boolean;
 }
 
-/** Builds a TrustedProxies matcher from IPs and CIDR ranges (already checked by config.ts). */
+/** Entries are IPs or CIDR ranges, already checked by config.ts. */
 export function createTrustedProxies(entries: readonly string[]): TrustedProxies {
 	const list = new BlockList();
 	for (const entry of entries) {
@@ -126,57 +94,36 @@ export function createTrustedProxies(entries: readonly string[]): TrustedProxies
 	};
 }
 
-const defaultTrustedProxies = createTrustedProxies(DEFAULT_TRUSTED_PROXIES);
-
 let invalidHeaderCount = 0;
 let invalidHeaderLoggedAt = Number.NEGATIVE_INFINITY;
 
 /**
- * The client's IP address, or undefined if not even the socket has one.
- *
- * With trustedProxyHops = 0, forwarding headers are ignored and the socket address is used.
- * They are also ignored when the connection does not come from one of our trusted proxies, so a
- * request that reaches the app directly cannot choose its own address.
- * No proxy addresses are trusted unless TRUSTED_PROXIES is explicitly configured.
- *
- * Otherwise X-Forwarded-For is read from the right: each of our proxies appends the address that
- * connected to it. Walking up to `trustedProxyHops` entries from the end, the first address that is
- * not a trusted proxy is the client; after `trustedProxyHops` entries we stop and use that one.
- * Anything further left was written by the client and is never trusted.
- *
- * X-Real-IP, Forwarded, CF-Connecting-IP and True-Client-IP are never read: a client can send
- * all of them, and one counting rule is easier to reason about than several.
- *
- * A missing, malformed or too-short header from a trusted proxy falls back to the socket address and
- * is counted as a proxy_header_invalid warning, logged at most once a minute and without any values.
+ * X-Forwarded-For is read only when the socket peer is a trusted proxy. It is walked from the right
+ * (each proxy appends the address that connected to it); the first entry that is not a trusted proxy
+ * is the client, and anything to its left is client-written and never read. Other forwarding headers
+ * are ignored. A missing or malformed header, or one listing only trusted proxies, falls back to the
+ * socket address with a rate-limited proxy_header_invalid warning.
  */
 export function getClientIp(
 	request: RequestLike,
-	trustedProxyHops: number,
+	trustedProxies: TrustedProxies,
 	now: number = Date.now(),
-	trustedProxies: TrustedProxies = defaultTrustedProxies,
 ): string | undefined {
 	const socketAddress = normalizeAddress(request.socket.remoteAddress);
-	if (trustedProxyHops <= 0) return socketAddress;
 	if (socketAddress === undefined || !trustedProxies.has(socketAddress)) return socketAddress;
 
-	const entries = forwardedEntries(request.headers["x-forwarded-for"]);
-	if (entries !== undefined) {
-		for (let hop = 1; hop <= trustedProxyHops; hop += 1) {
-			const candidate = normalizeAddress(entries[entries.length - hop]);
-			if (candidate === undefined) break;
-			if (hop === trustedProxyHops || !trustedProxies.has(candidate)) return candidate;
-		}
+	const entries = forwardedEntries(request.headers["x-forwarded-for"]) ?? [];
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const candidate = normalizeAddress(entries[index]);
+		if (candidate === undefined) break;
+		if (!trustedProxies.has(candidate)) return candidate;
 	}
 
 	noteInvalidHeader(now);
 	return socketAddress;
 }
 
-/**
- * The X-Forwarded-For entries, or undefined if there are more than MAX_FORWARDED_ENTRIES.
- * Node joins repeated headers with ", ", but an array is accepted too.
- */
+/** Undefined when there are too many entries. Node joins repeated headers with ", ". */
 function forwardedEntries(header: string | readonly string[] | undefined): string[] | undefined {
 	if (header === undefined) return [];
 	const joined = typeof header === "string" ? header : header.join(",");
@@ -184,11 +131,7 @@ function forwardedEntries(header: string | readonly string[] | undefined): strin
 	return entries.length > MAX_FORWARDED_ENTRIES ? undefined : entries;
 }
 
-/**
- * Cleans one address: removes a port ("203.0.113.5:443") or brackets and port ("[2001:db8::1]:443"),
- * turns IPv4-mapped IPv6 ("::ffff:203.0.113.5") into IPv4, and returns undefined if the result is
- * not a valid IP according to net.isIP().
- */
+/** Strips a port or brackets, maps "::ffff:a.b.c.d" to IPv4, and returns undefined for a non-IP. */
 function normalizeAddress(raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
 	let address = raw.trim();
@@ -215,84 +158,4 @@ function noteInvalidHeader(now: number): void {
 	});
 	invalidHeaderCount = 0;
 	invalidHeaderLoggedAt = now;
-}
-
-// ---------------------------------------------------------------------------
-// Diagnostics: shapes only, never addresses
-// ---------------------------------------------------------------------------
-
-export type AddressKind = "public-ipv4" | "private-ipv4" | "public-ipv6" | "private-ipv6" | "invalid";
-
-const privateRanges = new BlockList();
-for (const [network, prefix] of [
-	["0.0.0.0", 8],
-	["10.0.0.0", 8],
-	["100.64.0.0", 10],
-	["127.0.0.0", 8],
-	["169.254.0.0", 16],
-	["172.16.0.0", 12],
-	["192.168.0.0", 16],
-] as const) {
-	privateRanges.addSubnet(network, prefix, "ipv4");
-}
-for (const [network, prefix] of [
-	["::", 128],
-	["::1", 128],
-	["fc00::", 7],
-	["fe80::", 10],
-] as const) {
-	privateRanges.addSubnet(network, prefix, "ipv6");
-}
-
-/** Describes what kind of address this is, without revealing the address. */
-export function describeAddress(ip: string | undefined): AddressKind {
-	const address = normalizeAddress(ip);
-	if (address === undefined) return "invalid";
-	if (isIP(address) === 4) {
-		return privateRanges.check(address, "ipv4") ? "private-ipv4" : "public-ipv4";
-	}
-	const withoutZone = address.split("%")[0] ?? address;
-	return privateRanges.check(withoutZone, "ipv6") ? "private-ipv6" : "public-ipv6";
-}
-
-export interface ProxyDiagnosticsOptions {
-	readonly enabled: boolean;
-	/** When given, each line also says whether the connecting address is a trusted proxy. */
-	readonly trustedProxies?: TrustedProxies;
-	readonly limit?: number;
-	readonly log?: (message: string, details: Readonly<Record<string, unknown>>) => void;
-}
-
-/**
- * Returns a function to call for each chat request. When PROXY_DIAGNOSTICS is on, it logs the shape
- * of the forwarding headers for the first `limit` requests: entry counts and address kinds, never
- * addresses or client keys. When off, it does nothing.
- */
-export function createProxyDiagnostics(options: ProxyDiagnosticsOptions): (request: RequestLike) => void {
-	const limit = options.limit ?? PROXY_DIAGNOSTICS_LIMIT;
-	const log = options.log ?? ((message, details) => console.log(message, details));
-	let described = 0;
-
-	return (request) => {
-		if (!options.enabled || described >= limit) return;
-		described += 1;
-
-		const header = request.headers["x-forwarded-for"];
-		const joined = header === undefined ? "" : typeof header === "string" ? header : header.join(",");
-		const entries = joined.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-
-		log("[proxy-diagnostics]", {
-			request: described,
-			xffEntries: entries.length,
-			xffEntryKinds: entries.slice(0, MAX_FORWARDED_ENTRIES).map((entry) => describeAddress(entry)),
-			socketKind: describeAddress(request.socket.remoteAddress),
-			...(options.trustedProxies === undefined
-				? {}
-				: { socketTrusted: options.trustedProxies.has(request.socket.remoteAddress ?? "") }),
-			hasXRealIp: request.headers["x-real-ip"] !== undefined,
-			hasForwarded: request.headers.forwarded !== undefined,
-			hasCfConnectingIp: request.headers["cf-connecting-ip"] !== undefined,
-			hasTrueClientIp: request.headers["true-client-ip"] !== undefined,
-		});
-	};
 }

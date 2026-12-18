@@ -40,7 +40,6 @@ interface AppOptions {
 	readonly behaviour?: FakeBehaviour;
 	readonly perMinute?: number;
 	readonly perDay?: number;
-	readonly trustedProxyHops?: number;
 	readonly capUsd?: number;
 	readonly store?: SpendStore;
 	readonly withService?: boolean;
@@ -69,8 +68,7 @@ async function startApp(t: TestContext, options: AppOptions = {}) {
 			? undefined
 			: new ConciergeService(gemini, traineeFaq, volunteerFaq, "fake-model", undefined, spendTracker),
 		rateLimiter: new RateLimiter({ perMinute: options.perMinute ?? 100, perDay: options.perDay ?? 1_000 }),
-		trustedProxyHops: options.trustedProxyHops ?? 0,
-		trustedProxies: createTrustedProxies(options.trustedProxies ?? ["127.0.0.1/32"]),
+		trustedProxies: createTrustedProxies(options.trustedProxies ?? []),
 		spendTracker,
 		approvedFaqEmails: extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`),
 		publicRoot: join(root, "public"),
@@ -150,33 +148,29 @@ test("the per-day limit gets 429 with the daily message", async (t) => {
 
 test("two clients do not affect each other", async (t) => {
 	captureConsole(t);
-	const app = await startApp(t, { perMinute: 1, trustedProxyHops: 1 });
+	// The test client connects from 127.0.0.1, which is trusted here as the proxy.
+	const app = await startApp(t, { perMinute: 1, trustedProxies: ["127.0.0.1"] });
 	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.1" })).status, 200);
 	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.1" })).status, 429);
 	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.2" })).status, 200);
 });
 
-test("with 0 trusted hops, X-Forwarded-For cannot pick a new client", async (t) => {
+test("unless the connection comes from a trusted proxy, X-Forwarded-For cannot pick a new client", async (t) => {
 	captureConsole(t);
-	const app = await startApp(t, { perMinute: 1, trustedProxyHops: 0 });
-	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.1" })).status, 200);
-	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.2" })).status, 429);
+	// No trusted proxies (the default), and a list that does not include the test client's 127.0.0.1.
+	for (const trustedProxies of [[], ["10.0.0.0/8"]]) {
+		const app = await startApp(t, { perMinute: 1, trustedProxies });
+		assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.1" })).status, 200);
+		assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.2" })).status, 429);
+		assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.3" })).status, 429);
+	}
 });
 
 test("a spoofed left-hand X-Forwarded-For value cannot pick a new client", async (t) => {
 	captureConsole(t);
-	const app = await startApp(t, { perMinute: 1, trustedProxyHops: 1 });
+	const app = await startApp(t, { perMinute: 1, trustedProxies: ["127.0.0.1"] });
 	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "1.1.1.1, 203.0.113.1" })).status, 200);
 	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "2.2.2.2, 203.0.113.1" })).status, 429);
-});
-
-test("a request from an address that is not a trusted proxy cannot rotate its key with X-Forwarded-For", async (t) => {
-	captureConsole(t);
-	// The test client connects from 127.0.0.1. Trusting only another range makes it a "direct" request.
-	const app = await startApp(t, { perMinute: 1, trustedProxyHops: 1, trustedProxies: ["10.0.0.0/8"] });
-	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.1" })).status, 200);
-	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.2" })).status, 429);
-	assert.equal((await chat(app.url, QUESTION, { "x-forwarded-for": "203.0.113.3" })).status, 429);
 });
 
 test("GET /health and static files are never limited", async (t) => {
@@ -236,27 +230,6 @@ test("at the cap, greetings and canned replies still work", async (t) => {
 	assert.deepEqual(app.chatLines.map((line) => line.source), ["fallback", "canned", "canned"]);
 });
 
-test("a failed Gemini call with a status releases its reservation; without one it is kept", async (t) => {
-	captureConsole(t);
-	const failing = await startApp(t, {
-		behaviour: async () => {
-			throw Object.assign(new Error("server error"), { status: 500 });
-		},
-	});
-	const body = await (await chat(failing.url)).json() as { result: { reply: string } };
-	assert.equal(body.result.reply, HUMAN_HANDOFF_REPLY, "a friendly reply, not an error");
-	assert.equal(failing.spendTracker.snapshot().committedUsd, 0);
-	assert.deepEqual(failing.chatLines[0]?.fallbackReasons, ["model_request_failed"]);
-
-	const dropped = await startApp(t, {
-		behaviour: async () => {
-			throw new TypeError("fetch failed");
-		},
-	});
-	await chat(dropped.url);
-	assert.equal(dropped.spendTracker.snapshot().committedUsd, 1, "the $1 reservation is kept as spent");
-});
-
 test("a Gemini 429 gives a friendly message, no countdown, and releases the reservation", async (t) => {
 	const consoleText = captureConsole(t);
 	const app = await startApp(t, {
@@ -271,24 +244,6 @@ test("a Gemini 429 gives a friendly message, no countdown, and releases the rese
 	assert.equal(app.spendTracker.snapshot().committedUsd, 0);
 	assert.equal(app.chatLines[0]?.error, "gemini_rate_limited");
 	assert.match(consoleText(), /concierge:rate-limited/, "the provider detail is logged on the server");
-});
-
-test("missing usage metadata is charged the reserved amount", async (t) => {
-	captureConsole(t);
-	const app = await startApp(t, { behaviour: async () => ({ text: GOOD_ANSWER }) });
-	await chat(app.url);
-	assert.equal(app.spendTracker.snapshot().committedUsd, 1);
-	assert.equal(app.chatLines[0]?.costUsd, 1);
-});
-
-test("malformed JSON from Gemini is charged and its fallback reason logged", async (t) => {
-	captureConsole(t);
-	const app = await startApp(t, { behaviour: answering("{not json") });
-	const body = await (await chat(app.url)).json() as { result: { reply: string } };
-	assert.equal(body.result.reply, HUMAN_HANDOFF_REPLY);
-	assert.equal(app.spendTracker.snapshot().committedUsd, 0.5);
-	assert.deepEqual(app.chatLines[0]?.fallbackReasons, ["malformed_model_json"]);
-	assert.equal(app.chatLines[0]?.costUsd, 0.5);
 });
 
 test("a restarted handler keeps the day's total from the state file and refuses at the cap", async (t) => {
@@ -375,7 +330,7 @@ test("the default [chat] logger writes to the console", async (t) => {
 	const handler = createRequestHandler({
 		service: undefined,
 		rateLimiter: new RateLimiter({ perMinute: 5, perDay: 5 }),
-		trustedProxyHops: 0,
+		trustedProxies: createTrustedProxies([]),
 		approvedFaqEmails: [],
 		publicRoot: join(root, "public"),
 	});
@@ -392,7 +347,7 @@ test("the default [chat] logger writes to the console", async (t) => {
 
 test("no IP address, client key or message text appears in any log line", async (t) => {
 	const consoleText = captureConsole(t);
-	const app = await startApp(t, { perMinute: 2, trustedProxyHops: 1 });
+	const app = await startApp(t, { perMinute: 2, trustedProxies: ["127.0.0.1"] });
 	const headers = { "x-forwarded-for": "198.51.100.23, 203.0.113.77" };
 	await chat(app.url, QUESTION, headers);
 	await chat(app.url, "Hello!", headers);

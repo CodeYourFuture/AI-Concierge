@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { GoogleGenAI } from "@google/genai";
 import { createRequestHandler } from "./app.js";
 import { loadConfig } from "./config.js";
-import { createProxyDiagnostics, createTrustedProxies, msUntilNextUtcMidnight, rotateSalt } from "./security/clientKey.js";
+import { createTrustedProxies, msUntilNextUtcMidnight, rotateSalt } from "./security/clientKey.js";
 import { RateLimiter } from "./security/rateLimiter.js";
 import { ConciergeService } from "./services/concierge.js";
 import { LiveWebsiteContext } from "./services/liveWebsite.js";
@@ -25,7 +25,6 @@ const [traineeFaq, volunteerFaq] = await Promise.all([
   readFile(join(projectRoot, "Volunteer FAQ.md"), "utf8"),
 ]);
 
-const trustedProxies = createTrustedProxies(config.TRUSTED_PROXIES);
 const rateLimiter = new RateLimiter({
   perMinute: config.RATE_LIMIT_PER_MIN,
   perDay: config.RATE_LIMIT_PER_DAY,
@@ -78,12 +77,10 @@ scheduleMidnightRotation();
 const server = createServer(createRequestHandler({
   service,
   rateLimiter,
-  trustedProxyHops: config.TRUSTED_PROXY_HOPS,
-  trustedProxies,
+  trustedProxies: createTrustedProxies(config.TRUSTED_PROXIES),
   spendTracker,
   approvedFaqEmails: extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`),
   publicRoot: join(projectRoot, "public"),
-  proxyDiagnostics: createProxyDiagnostics({ enabled: config.PROXY_DIAGNOSTICS, trustedProxies }),
 }));
 
 server.listen(config.PORT, "0.0.0.0");

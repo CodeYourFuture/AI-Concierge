@@ -14,11 +14,8 @@ export const HISTORY_MAX_MESSAGE_CHARS = 2000;
 /** Pages read for live start-date evidence when LIVE_WEBSITE_URLS is not set. */
 export const DEFAULT_LIVE_WEBSITE_URLS: readonly string[] = ["https://codeyourfuture.io/train-with-us/"];
 
-/** No proxy addresses are trusted unless TRUSTED_PROXIES is explicitly configured. */
-export const DEFAULT_TRUSTED_PROXIES: readonly string[] = [];
-
 /** True for an IP address ("10.0.0.5") or a CIDR range ("10.0.0.0/8", "2001:db8::/32"). */
-export function isIpOrCidr(value: string): boolean {
+function isIpOrCidr(value: string): boolean {
 	const [address = "", prefix, extra] = value.split("/");
 	const version = isIP(address);
 	if (version === 0 || extra !== undefined) return false;
@@ -50,11 +47,9 @@ const envSchema = z.object({
 	// Per-client limits on POST /api/chat.
 	RATE_LIMIT_PER_MIN: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).default(20)),
 	RATE_LIMIT_PER_DAY: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).default(300)),
-	// How many X-Forwarded-For entries our own proxies add. 0 ignores forwarding headers.
-	TRUSTED_PROXY_HOPS: optionalText.pipe(z.coerce.number<string | undefined>().int().min(0).max(3).default(0)),
-	// Comma-separated IPs or CIDR ranges of our own proxies. Forwarding headers are only read from them.
+	// Comma-separated IPs or CIDR ranges of our own proxies. Unset means X-Forwarded-For is ignored.
 	TRUSTED_PROXIES: optionalText.transform((value, context): readonly string[] => {
-		if (value === undefined) return DEFAULT_TRUSTED_PROXIES;
+		if (value === undefined) return [];
 		const entries = value.split(",").map((entry) => entry.trim()).filter(Boolean);
 		for (const entry of entries) {
 			if (!isIpOrCidr(entry)) {
@@ -66,9 +61,6 @@ const envSchema = z.object({
 		}
 		return entries;
 	}),
-	PROXY_DIAGNOSTICS: optionalText
-		.pipe(z.enum(["true", "false"]).optional())
-		.transform((value) => value === "true"),
 	// Daily Gemini spend cap for the whole app. There is no "0 means off".
 	DAILY_SPEND_CAP_USD: optionalText.pipe(z.coerce.number<string | undefined>().positive().default(5)),
 	GEMINI_INPUT_USD_PER_MTOK: optionalText.pipe(z.coerce.number<string | undefined>().min(0).default(1.5)),
@@ -78,14 +70,6 @@ const envSchema = z.object({
 		(value) => value === undefined || isAbsolute(value),
 		{ message: "must be an absolute path" },
 	),
-}).superRefine((config, context) => {
-	if (config.TRUSTED_PROXY_HOPS > 0 && config.TRUSTED_PROXIES.length === 0) {
-		context.addIssue({
-			code: "custom",
-			path: ["TRUSTED_PROXIES"],
-			message: "must list trusted proxy IPs or CIDR ranges when TRUSTED_PROXY_HOPS is above 0",
-		});
-	}
 });
 
 export type AppConfig = Readonly<z.infer<typeof envSchema>>;
