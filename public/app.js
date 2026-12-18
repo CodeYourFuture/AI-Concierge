@@ -1,5 +1,4 @@
 import { renderMessageContent } from "/format.js";
-import { formatWait, getRetryAfterSeconds } from "/retry.js";
 
 const form = document.querySelector("#chat-form");
 const input = document.querySelector("#message-input");
@@ -11,35 +10,18 @@ const sendButton = form.querySelector("button[type='submit']");
 const MAX_HISTORY_MESSAGES = 8;
 let history = [];
 
-// While rate-limited, Send stays disabled until this time (ms since the epoch).
+// After a rate-limit 429, Send stays disabled until the server's retryAfterSeconds has passed.
 let cooldownUntil = 0;
-let cooldownTimer;
 
 function isCoolingDown() {
   return Date.now() < cooldownUntil;
 }
 
-// Disable Send and show a countdown until the server's retry time has passed.
 function startCooldown(seconds) {
   cooldownUntil = Date.now() + seconds * 1000;
-  clearInterval(cooldownTimer);
-  sendButton.disabled = true;
-  // The server's message is already announced in the conversation; don't announce every tick.
-  notice.setAttribute("aria-live", "off");
-
-  const tick = () => {
-    const remaining = (cooldownUntil - Date.now()) / 1000;
-    if (remaining <= 0) {
-      clearInterval(cooldownTimer);
-      notice.setAttribute("aria-live", "polite");
-      notice.textContent = "You can send messages again.";
-      sendButton.disabled = false;
-      return;
-    }
-    notice.textContent = `You can send another message in ${formatWait(remaining)}.`;
-  };
-  tick();
-  cooldownTimer = setInterval(tick, 1000);
+  setTimeout(() => {
+    sendButton.disabled = false;
+  }, seconds * 1000);
 }
 
 // Add a safely rendered message and an optional link to human support.
@@ -110,7 +92,7 @@ function addTypingIndicator() {
 // Send one user turn, update the visible transcript, and keep only recent history.
 async function sendMessage(message) {
   const trimmed = message.trim();
-  // Enter and repeated clicks cannot get round the countdown.
+  // Enter and repeated clicks cannot get round the cooldown.
   if (trimmed.length === 0 || isCoolingDown()) return;
 
   input.value = "";
@@ -136,8 +118,10 @@ async function sendMessage(message) {
       throw new Error("The concierge returned an invalid response. Please try again.");
     }
     if (!response.ok) {
-      const waitSeconds = getRetryAfterSeconds(response.status, response.headers.get("retry-after"), finalData);
-      if (waitSeconds !== undefined) startCooldown(waitSeconds);
+      // A Gemini 429 has no retryAfterSeconds, so it only shows the friendly message.
+      if (response.status === 429 && Number.isInteger(finalData.retryAfterSeconds)) {
+        startCooldown(finalData.retryAfterSeconds);
+      }
       throw new Error(finalData.error ?? "The message could not be sent.");
     }
 
