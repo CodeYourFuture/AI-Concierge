@@ -1,20 +1,13 @@
 /**
- * Per-client rate limiting for POST /api/chat.
- *
- * Each client key gets two token buckets:
- * - per minute: holds up to `perMinute` tokens and refills smoothly over 60 seconds,
- * - per day: holds up to `perDay` tokens and refills smoothly over 24 hours.
- * A request needs one token from each.
- *
- * This module knows nothing about HTTP or IP addresses. It only sees opaque client keys
- * (see clientKey.ts), and it never logs them. State lives in memory only.
+ * Per-client token buckets for POST /api/chat: one refilling over a minute, one over a day; a request
+ * needs a token from each. Keys are opaque (see clientKey.ts), kept in memory only and never logged.
  */
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /** Upper bound on stored client keys, so a flood of new keys cannot exhaust memory. */
-export const DEFAULT_MAX_KEYS = 50_000;
+const DEFAULT_MAX_KEYS = 50_000;
 
 export interface RateLimiterOptions {
 	/** Requests allowed per minute per client (RATE_LIMIT_PER_MIN). */

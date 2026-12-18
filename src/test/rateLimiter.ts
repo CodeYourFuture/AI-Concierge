@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadConfig } from "../config.js";
-import { DEFAULT_MAX_KEYS, RateLimiter, type RateLimiterOptions } from "../security/rateLimiter.js";
+import { RateLimiter, type RateLimiterOptions } from "../security/rateLimiter.js";
 
 const DAY_MS = 86_400_000;
 /** 2026-12-14T10:00:00Z: a fixed, mid-day starting point. */
@@ -46,19 +46,11 @@ test("builds from the Stage 1 config defaults", () => {
 	});
 	assert.equal(sendMany(limiter, "client", 20), 20);
 	assert.equal(limiter.check("client").allowed, false);
-	assert.equal(DEFAULT_MAX_KEYS, 50_000);
-});
-
-test("allows a burst up to the per-minute limit", () => {
-	const { limiter } = makeLimiter();
-	for (let i = 0; i < 3; i += 1) {
-		assert.deepEqual(limiter.check("client"), { allowed: true });
-	}
 });
 
 test("blocks the next request after the per-minute limit, with a retry time", () => {
 	const { limiter } = makeLimiter({ perMinute: 3 });
-	sendMany(limiter, "client", 3);
+	assert.equal(sendMany(limiter, "client", 3), 3, "a burst up to the limit is allowed");
 	// 3 per minute means one token every 20 seconds.
 	assert.deepEqual(limiter.check("client"), { allowed: false, limit: "minute", retryAfterSeconds: 20 });
 });
