@@ -39,27 +39,11 @@ If `GEMINI_API_KEY` is missing, the UI still loads but every chat request routes
 
 ## Runtime behaviour
 
-The actual runtime flow is:
+The browser posts `{ message, history }` to `/api/chat`. The server validates and redacts the input, searches the FAQ files for relevant evidence, then asks Gemini for a structured answer (`reply`, `confidence`, `topic`, `handoff`). It sends at most 8 recent messages (2,000 characters each; both limits are in `src/config.ts`). Answers below 0.78 confidence, out of scope, escalated or failed use a fixed human-support reply. Retrieval is lexical, not embedding-based; the evaluation mode sends the full FAQ text instead.
 
-- The browser sends `POST /api/chat` with `{ message, history }`.
-- The server validates the payload, limits the JSON body, and rejects oversized or replies containing detected personal information.
-- The message and recent history are redacted for email, phone, and common introduced names before they are sent to the model.
-- Only the 8 most recent messages are sent to the model, and each is trimmed to 2,000 characters. Both limits live in `src/config.ts`.
-- At startup it reads both FAQ files and parses them into question/answer entries with their section context.
-- Retrieval is lexical: it tokenises the query, expands a small synonym list (for example `join`, `apply`, `signup`, `volunteer`), and ranks the most relevant FAQ entries. It does not use embeddings or PostgreSQL/vector storage.
-- The prompt includes only the retrieved evidence (default mode) or the full FAQ text in evaluation mode. The default production path uses retrieved context, not the full document.
-- The model must return structured JSON matching a schema with `reply`, `confidence`, `topic`, and `handoff`.
-- Unsupported topics, low confidence (< 0.78), explicit handoff flags, or Gemini failures route to a fixed human-support reply.
-- Each client is rate-limited, and Gemini spend has a daily cap. See [Limits, costs and privacy](#limits-costs-and-privacy).
+Chat requests are rate-limited per client, locally too (20 a minute by default), and Gemini spend has a daily cap.
 
-## Limits, costs and privacy
-
-What to know when working on the code. The operational detail is in `docs/`.
-
-- **Rate limits apply locally too.** After 20 chat messages in a minute you get a `429` with a countdown in the page. `GET /health` and static files are never limited. See [docs/limits-and-costs.md](docs/limits-and-costs.md).
-- **Gemini spend has a best-effort daily cap.** Each call reserves its worst-case cost first; at the cap, questions get the human-support reply. Locally the total is kept in memory and resets on restart. See [docs/limits-and-costs.md](docs/limits-and-costs.md).
-- **Client identity is personal data.** Clients are told apart by a salted hash of their IP, which is still personal data under UK GDPR. Raw IP addresses are handled only in `src/security/clientKey.ts`; nothing logs them, the client keys or message text. See [docs/privacy.md](docs/privacy.md).
-- **Proxy settings matter only when deployed.** Leave `TRUSTED_PROXY_HOPS` at `0` locally. See [docs/proxy-setup.md](docs/proxy-setup.md).
+**Privacy rule:** raw IP addresses are handled only in `src/security/clientKey.ts`. Never log IPs, client keys or message text.
 
 ## Useful commands
 
@@ -78,7 +62,7 @@ npm run evaluate:faq
 
 ## Documentation
 
-- [docs/configuration.md](docs/configuration.md): every setting, with defaults
-- [docs/limits-and-costs.md](docs/limits-and-costs.md): per-client limits, the daily spend cap, keeping the total across restarts, logs
-- [docs/privacy.md](docs/privacy.md): how clients are identified, and what that means under UK GDPR
-- [docs/proxy-setup.md](docs/proxy-setup.md): getting the real client IP behind Coolify, and the staging proxy check
+- [Configuration](docs/configuration.md)
+- [Limits and costs](docs/limits-and-costs.md)
+- [Privacy](docs/privacy.md)
+- [Proxy setup](docs/proxy-setup.md)

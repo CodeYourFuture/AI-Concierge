@@ -15,7 +15,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY public ./public
 COPY ["Trainee FAQ.md", "Volunteer FAQ.md", "./"]
-# Writable folder for SPEND_STATE_FILE. Mount a persistent volume here (see README).
+# Writable folder for SPEND_STATE_FILE. Mount a persistent volume here (see docs/limits-and-costs.md).
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node
 EXPOSE 3000

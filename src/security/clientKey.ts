@@ -7,7 +7,7 @@
  *
  * Privacy: this is pseudonymisation, not anonymisation. While the salt exists, a key could be
  * linked back to an IP, so keys are still personal data under UK GDPR. They are kept in memory
- * only, for at most about a day, and used only to stop abuse. See the README.
+ * only, for at most about a day, and used only to stop abuse. See docs/privacy.md.
  *
  * Code rule: raw IP addresses are handled only inside this module. Everything else sees the
  * opaque key, and nothing logs either of them.

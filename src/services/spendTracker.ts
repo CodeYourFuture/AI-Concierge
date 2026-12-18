@@ -7,7 +7,7 @@
  *     committedUsd + reservedUsd <= capUsd, always.
  *
  * No locks are needed: reserve() checks and adds with no `await` in between, and Node runs our
- * JavaScript on one thread. This stops holding with two or more copies of the app (see README).
+ * JavaScript on one thread. This stops holding with two or more copies of the app (see docs/limits-and-costs.md).
  *
  * The day's committed total is saved through a SpendStore so it survives restarts. Reservations are
  * never saved. If the saved state cannot be read or written, the tracker fails closed: it refuses
