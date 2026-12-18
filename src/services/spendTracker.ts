@@ -306,7 +306,11 @@ export class SpendTracker {
 		this.persist();
 	}
 
-	/** Starts a new day at UTC midnight: totals, reservations, threshold logs and a failed-closed state reset. */
+	/**
+	 * Starts a new day at UTC midnight: totals, reservations, threshold logs and a failed-closed state reset.
+	 * The new day is saved straight away, before any call can be reserved, so a store that still
+	 * cannot be written fails closed again without letting a billed call through first.
+	 */
 	private rollOver(): void {
 		const today = utcDay(this.now());
 		if (today === this.day) return;
@@ -315,6 +319,7 @@ export class SpendTracker {
 		this.reservedUsd = 0;
 		this.failedClosed = false;
 		this.thresholdsLogged.clear();
+		this.persist();
 	}
 
 	private persist(): void {
@@ -346,7 +351,7 @@ export class SpendTracker {
 }
 
 function hasTokenCounts(usage: TokenUsage): boolean {
-	return [usage.promptTokenCount, usage.candidatesTokenCount, usage.thoughtsTokenCount]
+	return [usage.promptTokenCount, usage.toolUsePromptTokenCount, usage.candidatesTokenCount, usage.thoughtsTokenCount]
 		.some((count) => typeof count === "number");
 }
 

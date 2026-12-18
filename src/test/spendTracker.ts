@@ -384,3 +384,37 @@ test("rejects a cap that is not above 0", () => {
 		assert.throws(() => new SpendTracker({ capUsd, prices: ONE_DOLLAR_PRICES, store: new MemorySpendStore() }), RangeError);
 	}
 });
+
+test("a store that still cannot be written after midnight lets no call through", () => {
+	let failing = false;
+	let saves = 0;
+	const store: SpendStore = {
+		persistent: true,
+		load: () => undefined,
+		save: () => {
+			saves += 1;
+			if (failing) throw Object.assign(new Error("read-only"), { code: "EROFS" });
+		},
+	};
+	const { tracker, lines, setNow } = makeTracker({ store });
+	failing = true;
+	spend(tracker, 0.01);
+	assert.equal(tracker.isCapReached(), true, "failed closed today");
+
+	setNow(Date.UTC(2026, 11, 15, 0, 0, 1));
+	const savesBefore = saves;
+	assert.equal(tracker.reserve(0.01), undefined, "the new day is saved first, and that save fails");
+	assert.ok(saves > savesBefore, "the new day was saved before reserving");
+	assert.equal(lines.filter((line) => line.message === "[spend] spend_state_write_failed").length, 2);
+});
+
+test("usage with only tool-use prompt tokens is real usage, not missing", () => {
+	const { tracker, lines } = makeTracker();
+	const reservation = tracker.reserve(0.02);
+	assert.ok(reservation);
+	assert.deepEqual(tracker.settle(reservation, { toolUsePromptTokenCount: 5_000 }), {
+		costUsd: 0.005,
+		tokens: { input: 5_000, output: 0 },
+	});
+	assert.ok(!messages(lines).includes("[spend] usage_missing"));
+});
