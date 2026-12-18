@@ -183,3 +183,23 @@ test("rejects invalid options", () => {
 		assert.throws(() => new RateLimiter(options), RangeError);
 	}
 });
+
+test("when both buckets are empty, the longer wait is reported", () => {
+	// 1 a minute (one token per 60s) and 20 a day (one token per 4,320s).
+	const { clock, limiter } = makeLimiter({ perMinute: 1, perDay: 20 });
+	// One request a minute for 19 minutes leaves 1.25 daily tokens.
+	for (let i = 0; i < 19; i += 1) {
+		assert.equal(limiter.check("client").allowed, true);
+		clock.advance(60_000);
+	}
+	// Wait until the daily bucket holds 1.995 tokens, then send one more.
+	clock.advance(3_218_400 - 60_000);
+	assert.equal(limiter.check("client").allowed, true);
+
+	// Now the daily bucket needs about 22s for a token, but the minute bucket needs 60s.
+	assert.deepEqual(limiter.check("client"), { allowed: false, limit: "minute", retryAfterSeconds: 60 });
+	clock.advance(59_000);
+	assert.equal(limiter.check("client").allowed, false, "still blocked just before the reported wait");
+	clock.advance(1_000);
+	assert.equal(limiter.check("client").allowed, true, "retrying after the reported wait succeeds");
+});

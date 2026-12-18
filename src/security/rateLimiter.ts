@@ -83,12 +83,13 @@ export class RateLimiter {
 		this.entries.set(key, entry);
 		this.dropOldestOverLimit();
 
-		// The daily bucket is checked first: when both are empty, its wait is the longer one.
-		if (entry.dayTokens < 1) {
-			return { allowed: false, limit: "day", retryAfterSeconds: secondsUntilToken(entry.dayTokens, DAY_MS / this.perDay) };
-		}
-		if (entry.minuteTokens < 1) {
-			return { allowed: false, limit: "minute", retryAfterSeconds: secondsUntilToken(entry.minuteTokens, MINUTE_MS / this.perMinute) };
+		const dayWait = entry.dayTokens < 1 ? secondsUntilToken(entry.dayTokens, DAY_MS / this.perDay) : 0;
+		const minuteWait = entry.minuteTokens < 1 ? secondsUntilToken(entry.minuteTokens, MINUTE_MS / this.perMinute) : 0;
+		// When both buckets are empty, report the longer wait, so retrying after it succeeds.
+		if (dayWait > 0 || minuteWait > 0) {
+			return dayWait >= minuteWait
+				? { allowed: false, limit: "day", retryAfterSeconds: dayWait }
+				: { allowed: false, limit: "minute", retryAfterSeconds: minuteWait };
 		}
 
 		entry.minuteTokens -= 1;
