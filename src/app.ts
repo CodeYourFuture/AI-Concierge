@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
+import type { BlockList } from "node:net";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -10,6 +11,8 @@ import type {
 } from "./types/concierge.js";
 import { sanitizeHistory, unavailableReply, type ConciergeService } from "./services/concierge.js";
 import { getConversationalReply } from "./services/concierge.matchers.js";
+import { clientKeyFor } from "./security/clientKey.js";
+import type { RateLimiter } from "./security/rateLimiter.js";
 import { redactPii } from "./utils/piiScanner.js";
 
 const requestSchema = z.object({
@@ -45,15 +48,26 @@ export interface AppDependencies {
   readonly service: ConciergeService | undefined;
   /** Email addresses from the FAQs, which a model reply may contain. */
   readonly approvedFaqEmails: readonly string[];
+  /** Per-client limits on POST /api/chat. */
+  readonly rateLimiter: RateLimiter;
+  /** The proxies whose X-Forwarded-For is trusted to name the client (TRUSTED_PROXIES). */
+  readonly trustedProxies: BlockList;
 }
 
-/** Sends JSON with the privacy and browser-security headers used by the API. */
-function sendJson(response: ServerResponse, statusCode: number, body: unknown): void {
+/** What a client is told when it is over a rate limit. */
+export const RATE_LIMIT_MESSAGES = {
+  minute: "You're sending messages a bit fast. Please wait a moment and try again.",
+  day: "You've reached the daily message limit. Please try again later.",
+} as const;
+
+/** Sends JSON with the privacy and browser-security headers used by the API, plus any extra `headers`. */
+function sendJson(response: ServerResponse, statusCode: number, body: unknown, headers: Record<string, string> = {}): void {
   response.writeHead(statusCode, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    ...headers,
   });
   response.end(JSON.stringify(body));
 }
@@ -93,8 +107,20 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
 async function handleChat(
   request: IncomingMessage,
   response: ServerResponse,
-  { service, approvedFaqEmails }: AppDependencies,
+  { service, approvedFaqEmails, rateLimiter, trustedProxies }: AppDependencies,
 ): Promise<void> {
+  // Checked before the body is read, so a blocked client costs almost nothing.
+  const limit = rateLimiter.check(clientKeyFor(request, trustedProxies));
+  if (!limit.allowed) {
+    sendJson(
+      response,
+      429,
+      { error: RATE_LIMIT_MESSAGES[limit.limit], retryAfterSeconds: limit.retryAfterSeconds },
+      { "retry-after": String(limit.retryAfterSeconds) },
+    );
+    return;
+  }
+
   let rawBody: unknown;
   try {
     rawBody = await readRequestBody(request);

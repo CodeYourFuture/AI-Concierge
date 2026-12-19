@@ -10,6 +10,9 @@ const sendButton = form.querySelector("button[type='submit']");
 const MAX_HISTORY_MESSAGES = 8;
 let history = [];
 
+// After a rate-limit 429, Send stays disabled until this time.
+let cooldownUntil = 0;
+
 // Add a safely rendered message and an optional link to human support.
 function addMessage(role, content, handoff = false) {
   const article = document.createElement("article");
@@ -78,7 +81,8 @@ function addTypingIndicator() {
 // Send one user turn, update the visible transcript, and keep only recent history.
 async function sendMessage(message) {
   const trimmed = message.trim();
-  if (trimmed.length === 0) return;
+  // Enter and repeated clicks can't get round a rate-limit wait.
+  if (trimmed.length === 0 || Date.now() < cooldownUntil) return;
 
   input.value = "";
   notice.textContent = "";
@@ -103,6 +107,13 @@ async function sendMessage(message) {
       throw new Error("The concierge returned an invalid response. Please try again.");
     }
     if (!response.ok) {
+      // A Gemini 429 has no retryAfterSeconds, so it only shows the message.
+      if (response.status === 429 && Number.isInteger(finalData.retryAfterSeconds)) {
+        cooldownUntil = Date.now() + finalData.retryAfterSeconds * 1000;
+        setTimeout(() => {
+          sendButton.disabled = false;
+        }, finalData.retryAfterSeconds * 1000);
+      }
       throw new Error(finalData.error ?? "The message could not be sent.");
     }
 
@@ -128,7 +139,7 @@ async function sendMessage(message) {
       error instanceof Error && error.message === "Failed to fetch",
     );
   } finally {
-    sendButton.disabled = false;
+    sendButton.disabled = Date.now() < cooldownUntil;
     input.disabled = false;
     input.focus();
   }
