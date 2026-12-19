@@ -94,15 +94,20 @@ export function sanitizeHistory(history: ConversationHistory): readonly ChatMess
     }));
 }
 
+/** The part of the Gemini SDK the service uses, so tests can pass a fake client. */
+export interface GeminiClient {
+  readonly models: Pick<GoogleGenAI["models"], "generateContent">;
+}
+
 /** Streams provisional reply text and returns only the final routed assessment. */
 export class ConciergeService {
-  private readonly client: GoogleGenAI;
+  private readonly client: GeminiClient;
   private readonly model: string;
   private readonly faqEntries: readonly FaqEntry[];
   private readonly liveWebsite: LiveContextProvider | undefined;
 
   public constructor(
-    client: GoogleGenAI,
+    client: GeminiClient,
     traineeFaq: string,
     volunteerFaq: string,
     model: string,
