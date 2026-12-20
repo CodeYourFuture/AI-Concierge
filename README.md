@@ -6,7 +6,7 @@ CodeYourFuture (CYF) learning concierge for trainees, prospective trainees, volu
 
 ## Local setup
 
-Requirements: Node.js 22 or newer and a Google AI Studio API key.
+Requirements: Node.js 22 or newer, a Google AI Studio API key, and Docker for the local database.
 
 ```sh
 npm ci
@@ -22,12 +22,22 @@ cp .env.example .env
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | No | (none) | Google AI Studio key. Without it, answers go to the human-support reply. |
 | `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model to call. |
+| `GEMINI_INPUT_USD_PER_MTOK` | No | `1.5` | Gemini's price per million input tokens, in US dollars. Update both prices whenever the model or Google's prices change. |
+| `GEMINI_OUTPUT_USD_PER_MTOK` | No | `7.5` | Gemini's price per million output tokens (thinking included), in US dollars. |
+| `DAILY_SPEND_CAP_USD` | No | `5` | The most the app spends on Gemini per UTC day, in US dollars. Must be more than 0. See [Daily spend cap](#daily-spend-cap). |
 | `PORT` | No | `3000` | Port the server listens on. |
 | `LIVE_WEBSITE_URLS` | No | `https://codeyourfuture.io/train-with-us/` | Comma-separated codeyourfuture.io pages used for start-date questions. |
-| `DATABASE_URL` | No | (none) | Postgres connection string the app uses. Optional until the database is used. When set, migrations run at container start. Local: `postgres://postgres:postgres@localhost:5433/concierge` |
+| `DATABASE_URL` | No | (none) | Postgres connection string the app uses. Needed for model answers: without it they're turned off, because the spend cap can't be enforced. When set, migrations run at container start. Local: `postgres://postgres:postgres@localhost:5433/concierge` |
 | `MIGRATION_DATABASE_URL` | No | `DATABASE_URL` | Connection string migrations use at container start. Set it to the database owner when `DATABASE_URL` is the least-privilege app user (see [Database](#database)). |
 
 All settings are read and checked in one place, `src/config.ts`. If a value is invalid (for example `PORT=abc`), the server stops at startup with a message naming the bad setting.
+
+Model answers also need the local database, because the daily spend cap is kept there. Set `DATABASE_URL=postgres://postgres:postgres@localhost:5433/concierge` in `.env`, then start the database and create its tables:
+
+```sh
+docker compose up -d db
+npm run migrate
+```
 
 Then run the app:
 
@@ -75,6 +85,16 @@ CREATE ROLE concierge_web LOGIN PASSWORD '<generated password>' IN ROLE concierg
 Then set `DATABASE_URL` to `concierge_web` and `MIGRATION_DATABASE_URL` to the owner.
 
 The spend ledger tests need this database. Tests don't read `.env`, so export `DATABASE_URL` in the shell and run `npm run migrate` first. Without `DATABASE_URL`, they're skipped. They never delete rows, so leftover test rows dated 2001 build up in the local or CI database they run against.
+
+## Daily spend cap
+
+Each Gemini call reserves its worst-case cost in Postgres before it's made, then is settled to the real cost. The total is shared by every container and survives restarts. At the cap, or if the database is down, questions get the human-support reply. Greetings and fixed replies still work.
+
+- Logs to watch: `daily_spend_cap_reached`, `spend_store_unavailable`, `spend_settle_failed`, `usage_missing`, `spend_estimate_exceeded`.
+- Update the two price settings whenever the model or Google's prices change.
+- Keep Google AI Studio's spend cap at about 31 × the daily cap, as a monthly backstop.
+
+**Before deploying:** in Coolify, on staging and production, set `DATABASE_URL` to the least-privilege app user and `MIGRATION_DATABASE_URL` to the owner (see [Database](#database)). Without the owner's URL, the start-up migration fails and the container won't start.
 
 ## Useful commands
 
