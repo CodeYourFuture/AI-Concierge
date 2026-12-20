@@ -96,7 +96,9 @@ export class PostgresSpendLedger implements SpendLedger {
 				INSERT INTO spend_reservations (day, reserved_micros) SELECT day, $2 FROM d RETURNING id`,
 				[day, micros, this.capMicros],
 			);
-			return result.rows[0]?.id;
+			const id = result.rows[0]?.id;
+			if (id === undefined) console.warn("[spend] daily_spend_cap_reached", { capMicros: this.capMicros });
+			return id;
 		} catch (error) {
 			console.error("[spend] spend_store_unavailable", errorFields(error));
 			return undefined;

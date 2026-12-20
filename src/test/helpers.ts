@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { GenerateContentResponse } from "@google/genai";
 import { createRequestHandler } from "../app.js";
 import { ConciergeService, type GeminiClient } from "../services/concierge.js";
+import type { SpendLedger } from "../services/spendLedger.js";
 import { extractApprovedEmails } from "../utils/piiScanner.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -42,15 +43,42 @@ export function answering(reply: string): () => FakeResponse {
 	return () => ({ text: JSON.stringify({ reply, confidence: 0.95, topic: "cyf-training", handoff: false }) });
 }
 
+/** A spend ledger that never touches Postgres: it records each call in order, and reserve() refuses unless `allow`. */
+export function fakeLedger({ allow }: { allow: boolean }) {
+	const calls: { method: "reserve" | "settle" | "release"; id?: string; micros?: number }[] = [];
+	const ledger = {
+		calls,
+		async reserve(micros: number) {
+			calls.push({ method: "reserve", micros });
+			return allow ? `r${calls.length}` : undefined;
+		},
+		async settle(id: string, micros: number) {
+			calls.push({ method: "settle", id, micros });
+			return true;
+		},
+		async release(id: string) {
+			calls.push({ method: "release", id });
+			return true;
+		},
+	};
+	return ledger satisfies SpendLedger;
+}
+
+/** The real concierge service using `gemini`, and `ledger` if given, at 1 and 10 micro-dollars per input and output token. */
+export function conciergeService(gemini: GeminiClient, ledger?: SpendLedger): ConciergeService {
+	const spend = ledger === undefined ? undefined : { ledger, prices: { inputUsdPerMTok: 1, outputUsdPerMTok: 10 } };
+	return new ConciergeService(gemini, traineeFaq, volunteerFaq, "fake-model", undefined, spend);
+}
+
 /**
  * Starts the real request handler on a free port, with the real concierge service using `gemini`
- * (undefined runs it as if GEMINI_API_KEY were unset). Call it once per test: it also keeps the
- * app's console output out of the test output until the test ends.
+ * (undefined runs it as if GEMINI_API_KEY were unset) and `ledger`, if given. Call it once per test:
+ * it also keeps the app's console output out of the test output until the test ends.
  */
-export async function startApp(t: TestContext, gemini: GeminiClient | undefined): Promise<string> {
+export async function startApp(t: TestContext, gemini: GeminiClient | undefined, { ledger }: { ledger?: SpendLedger } = {}): Promise<string> {
 	for (const method of ["log", "warn", "error"] as const) t.mock.method(console, method, () => undefined);
 	const server = createServer(createRequestHandler({
-		service: gemini === undefined ? undefined : new ConciergeService(gemini, traineeFaq, volunteerFaq, "fake-model"),
+		service: gemini === undefined ? undefined : conciergeService(gemini, ledger),
 		approvedFaqEmails: extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`),
 	}));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

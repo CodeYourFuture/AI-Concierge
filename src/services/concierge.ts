@@ -21,6 +21,7 @@ import {
 } from "./faqKnowledge.js";
 import { modelReplySchema, SYSTEM_INSTRUCTIONS } from "./concierge.prompts.js";
 import { asksAboutStartDates, type LiveContextProvider } from "./liveWebsite.js";
+import { costMicros, estimateMicros, type SpendLedger, type TokenPrices } from "./spendLedger.js";
 import {
   getConversationAudience,
   getNoEvidenceReply,
@@ -99,12 +100,19 @@ export interface GeminiClient {
   readonly models: Pick<GoogleGenAI["models"], "generateContent">;
 }
 
+const MODEL_REPLY_JSON_SCHEMA = z.toJSONSchema(modelReplySchema);
+const MODEL_REPLY_JSON_SCHEMA_CHARS = JSON.stringify(MODEL_REPLY_JSON_SCHEMA).length;
+
+/** The most tokens Gemini may write per answer. Thinking can go past it, which the spend estimate allows for. */
+export const MAX_OUTPUT_TOKENS = 700;
+
 /** Streams provisional reply text and returns only the final routed assessment. */
 export class ConciergeService {
   private readonly client: GeminiClient;
   private readonly model: string;
   private readonly faqEntries: readonly FaqEntry[];
   private readonly liveWebsite: LiveContextProvider | undefined;
+  private readonly spend: { readonly ledger: SpendLedger; readonly prices: TokenPrices } | undefined;
 
   public constructor(
     client: GeminiClient,
@@ -112,6 +120,8 @@ export class ConciergeService {
     volunteerFaq: string,
     model: string,
     liveWebsite?: LiveContextProvider,
+    // Optional only so src/evaluation/evaluateFaq.ts can run without a cap. The server always passes one.
+    spend?: { readonly ledger: SpendLedger; readonly prices: TokenPrices },
   ) {
     this.liveWebsite = liveWebsite;
     this.client = client;
@@ -120,6 +130,7 @@ export class ConciergeService {
       ...parseFaqMarkdown(volunteerFaq, "Volunteer FAQ.md"),
     ];
     this.model = model;
+    this.spend = spend;
   }
 
   public async reply(
@@ -129,6 +140,8 @@ export class ConciergeService {
     const policyBoundaryReply = getPolicyBoundaryReply(message);
     if (policyBoundaryReply !== undefined) return policyBoundaryReply;
 
+    // This call's open spend reservation. It's cleared as it's closed, so it's closed only once.
+    let reservation: { readonly id: string; readonly micros: number } | undefined;
     try {
       const audience = getConversationAudience(history);
       const searchQuery = [
@@ -158,6 +171,21 @@ export class ConciergeService {
           parts: [{ text: message }],
         },
       ];
+      const systemInstruction = buildSystemInstructions(evidence, audience, { liveWebsite });
+
+      // No reservation, no call.
+      if (this.spend !== undefined) {
+        // Everything sent is billed as input: the instructions, the reply schema and every message.
+        const promptChars = systemInstruction.length + MODEL_REPLY_JSON_SCHEMA_CHARS
+          + contents.flatMap((item) => item.parts).reduce((total, part) => total + part.text.length, 0);
+        const micros = estimateMicros(promptChars, MAX_OUTPUT_TOKENS, this.spend.prices);
+        const id = await this.spend.ledger.reserve(micros);
+        if (id === undefined) {
+          logFallback("spend_not_reserved");
+          return safeFallback();
+        }
+        reservation = { id, micros };
+      }
 
       const startTime = performance.now();
 
@@ -165,19 +193,38 @@ export class ConciergeService {
         model: this.model,
         contents,
         config: {
-          systemInstruction: buildSystemInstructions(evidence, audience, { liveWebsite }),
+          systemInstruction,
           temperature: 0.2,
-          maxOutputTokens: 700,
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
           responseMimeType: "application/json",
-          responseJsonSchema: z.toJSONSchema(modelReplySchema),
+          responseJsonSchema: MODEL_REPLY_JSON_SCHEMA,
         },
       });
-      console.log(
-        `[concierge] Gemini generation: ${
-          (performance.now() - startTime).toFixed(0)
-        }ms`
-      );
-      
+      const latencyMs = Math.round(performance.now() - startTime);
+      const usage = response.usageMetadata;
+
+      // Settle before parsing the reply, because Google bills malformed replies too.
+      let settledMicros: number | undefined;
+      if (reservation !== undefined && this.spend !== undefined) {
+        const { id, micros } = reservation;
+        reservation = undefined;
+        const actualMicros = costMicros(usage, this.spend.prices);
+        if (actualMicros === undefined) {
+          console.warn("[spend] usage_missing", { reservedMicros: micros });
+        } else if (actualMicros > micros) {
+          console.warn("[spend] spend_estimate_exceeded", { reservedMicros: micros, actualMicros });
+        }
+        settledMicros = actualMicros ?? micros;
+        await this.spend.ledger.settle(id, settledMicros);
+      }
+      console.log("[concierge] Gemini generation", {
+        latencyMs,
+        // Counted as they're billed: tool-use prompt tokens are input, thinking tokens are output.
+        inputTokens: (usage?.promptTokenCount ?? 0) + (usage?.toolUsePromptTokenCount ?? 0),
+        outputTokens: (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
+        costMicros: settledMicros,
+      });
+
       let parsed: unknown;
       try {
         parsed = JSON.parse(response.text ?? "");
@@ -218,6 +265,16 @@ export class ConciergeService {
       const providerError = error instanceof Error
         ? error as Error & { code?: string; status?: number }
         : undefined;
+      if (reservation !== undefined && this.spend !== undefined) {
+        // A numeric status means Google rejected the call, so it wasn't billed. Without one (a network
+        // drop or a timeout), it may have been, so it stays counted at the reserved amount.
+        if (typeof providerError?.status === "number") {
+          await this.spend.ledger.release(reservation.id);
+        } else {
+          console.warn("[spend] request_outcome_unknown", { reservedMicros: reservation.micros });
+          await this.spend.ledger.settle(reservation.id, reservation.micros);
+        }
+      }
       if (providerError?.status === 429) {
         console.error("[concierge:rate-limited]", {
           errorType: providerError.name,
