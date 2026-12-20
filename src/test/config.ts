@@ -8,6 +8,9 @@ test("uses safe defaults when nothing is set", () => {
 	assert.equal(config.GEMINI_API_KEY, undefined);
 	assert.equal(config.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
 	assert.deepEqual(config.LIVE_WEBSITE_URLS, ["https://codeyourfuture.io/train-with-us/"]);
+	assert.equal(config.DAILY_SPEND_CAP_USD, 5);
+	assert.equal(config.GEMINI_INPUT_USD_PER_MTOK, 1.5);
+	assert.equal(config.GEMINI_OUTPUT_USD_PER_MTOK, 7.5);
 });
 
 test("treats empty values from .env as not set", () => {
@@ -38,6 +41,20 @@ test("reads and tidies real values", () => {
 test("fails fast with a clear message for a bad port", () => {
 	assert.throws(() => loadConfig({ PORT: "abc" }), /Invalid environment configuration:\n {2}- PORT:/);
 	assert.throws(() => loadConfig({ PORT: "70000" }), /PORT/);
+});
+
+test("reads the spend cap and prices, and fails fast on a bad one", () => {
+	const config = loadConfig({ DAILY_SPEND_CAP_USD: " 2.5 ", GEMINI_INPUT_USD_PER_MTOK: "0", GEMINI_OUTPUT_USD_PER_MTOK: "10" });
+	assert.deepEqual([config.DAILY_SPEND_CAP_USD, config.GEMINI_INPUT_USD_PER_MTOK, config.GEMINI_OUTPUT_USD_PER_MTOK], [2.5, 0, 10]);
+	const cases = [
+		["DAILY_SPEND_CAP_USD", "0"],
+		["DAILY_SPEND_CAP_USD", "abc"],
+		["GEMINI_INPUT_USD_PER_MTOK", "-1"],
+		["GEMINI_OUTPUT_USD_PER_MTOK", "-0.5"],
+	] as const;
+	for (const [name, value] of cases) {
+		assert.throws(() => loadConfig({ [name]: value }), new RegExp(`- ${name}:`), `${name}=${value}`);
+	}
 });
 
 test("reads DATABASE_URL and treats empty as not set", () => {

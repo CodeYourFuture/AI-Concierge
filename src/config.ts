@@ -23,12 +23,17 @@ const envSchema = z.object({
 	GEMINI_API_KEY: optionalText,
 	DATABASE_URL: optionalText,
 	GEMINI_MODEL: optionalText.transform((value) => value ?? DEFAULT_GEMINI_MODEL),
+	// Gemini's prices in US dollars per million tokens. The defaults are gemini-3.8-flash's 2027 prices.
+	GEMINI_INPUT_USD_PER_MTOK: optionalText.pipe(z.coerce.number<string | undefined>().min(0).default(1.5)),
+	GEMINI_OUTPUT_USD_PER_MTOK: optionalText.pipe(z.coerce.number<string | undefined>().min(0).default(7.5)),
+	// The most the whole app spends on Gemini per UTC day, kept in Postgres. There is no "0 means off".
+	DAILY_SPEND_CAP_USD: optionalText.pipe(z.coerce.number<string | undefined>().positive().default(5)),
 	LIVE_WEBSITE_URLS: optionalText.transform((value): readonly string[] => {
 		const urls = value?.split(",").map((url) => url.trim()).filter(Boolean) ?? [];
 		return urls.length > 0 ? urls : DEFAULT_LIVE_WEBSITE_URLS;
 	}),
 	// Planned settings get added here when their feature lands, e.g.
-	// NOTION_TOKEN (#42), RATE_LIMIT_PER_MIN and DAILY_SPEND_CAP_USD (#44).
+	// NOTION_TOKEN (#42) and RATE_LIMIT_PER_MIN (#44).
 });
 
 export type AppConfig = Readonly<z.infer<typeof envSchema>>;
