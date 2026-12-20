@@ -52,12 +52,6 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
       - name: Migrations (up, down, up)
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/concierge_test
@@ -65,6 +59,14 @@ jobs:
           npm run migrate
           npm run migrate:down
           npm run migrate
+
+      - name: Test
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/concierge_test
+        run: npm test
+
+      - name: Build
+        run: npm run build
 
   deploy-staging:
     name: Deploy to staging
