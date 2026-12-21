@@ -48,3 +48,35 @@ test("reads DATABASE_URL and treats empty as not set", () => {
 		"postgres://u:p@db:5432/x",
 	);
 });
+
+test("rate limits default to 20 a minute and 300 a day with no trusted proxies, and TRUSTED_PROXIES is a list", () => {
+	for (const env of [{}, { RATE_LIMIT_PER_MIN: "", RATE_LIMIT_PER_DAY: " ", TRUSTED_PROXIES: "" }]) {
+		const config = loadConfig(env);
+		assert.deepEqual([config.RATE_LIMIT_PER_MIN, config.RATE_LIMIT_PER_DAY, config.TRUSTED_PROXIES], [20, 300, []]);
+	}
+	const config = loadConfig({
+		RATE_LIMIT_PER_MIN: "5",
+		RATE_LIMIT_PER_DAY: "50",
+		TRUSTED_PROXIES: " 10.0.0.1, ,10.0.0.0/8,2001:db8::/32 ",
+	});
+	assert.deepEqual(
+		[config.RATE_LIMIT_PER_MIN, config.RATE_LIMIT_PER_DAY, config.TRUSTED_PROXIES],
+		[5, 50, ["10.0.0.1", "10.0.0.0/8", "2001:db8::/32"]],
+	);
+});
+
+test("fails fast on a bad rate limit or trusted proxy", () => {
+	const cases = [
+		["RATE_LIMIT_PER_MIN", "0"],
+		["RATE_LIMIT_PER_MIN", "2.5"],
+		["RATE_LIMIT_PER_DAY", "-1"],
+		["RATE_LIMIT_PER_DAY", "lots"],
+		["TRUSTED_PROXIES", "10.0.0.1, proxy.internal"],
+		["TRUSTED_PROXIES", "10.0.0.0/33"],
+		["TRUSTED_PROXIES", "2001:db8::/129"],
+		["TRUSTED_PROXIES", "10.0.0.0/8/8"],
+	] as const;
+	for (const [name, value] of cases) {
+		assert.throws(() => loadConfig({ [name]: value }), new RegExp(`- ${name}:`), `${name}=${value}`);
+	}
+});

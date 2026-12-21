@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { GoogleGenAI } from "@google/genai";
 import { createRequestHandler } from "./app.js";
 import { loadConfig } from "./config.js";
+import { createTrustedProxies } from "./security/clientKey.js";
+import { RateLimiter } from "./security/rateLimiter.js";
 import { ConciergeService } from "./services/concierge.js";
 import { LiveWebsiteContext } from "./services/liveWebsite.js";
 import { extractApprovedEmails } from "./utils/piiScanner.js";
@@ -36,6 +38,19 @@ if (service === undefined) {
   console.warn("GEMINI_API_KEY is not set. Greetings will work, but model-based answers will use the human-support fallback.");
 }
 
-const server = createServer(createRequestHandler({ service, approvedFaqEmails }));
+const rateLimiter = new RateLimiter({ perMinute: config.RATE_LIMIT_PER_MIN, perDay: config.RATE_LIMIT_PER_DAY });
+// Forget clients whose limits have fully refilled. unref() stops this timer keeping the process alive.
+setInterval(() => rateLimiter.sweep(), 60_000).unref();
+
+if (config.TRUSTED_PROXIES.length === 0) {
+  console.warn("TRUSTED_PROXIES is not set, so X-Forwarded-For is ignored. Behind a proxy, every client shares one rate limit.");
+}
+
+const server = createServer(createRequestHandler({
+  service,
+  approvedFaqEmails,
+  rateLimiter,
+  trustedProxies: createTrustedProxies(config.TRUSTED_PROXIES),
+}));
 
 server.listen(config.PORT, "0.0.0.0");
