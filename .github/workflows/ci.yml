@@ -19,6 +19,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: concierge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -38,11 +52,22 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Migrations (up, down, up)
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/concierge_test
+        run: |
+          npm run migrate
+          npm run migrate:down
+          npm run migrate
+
       - name: Test
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/concierge_test
         run: npm test
 
       - name: Build
         run: npm run build
+
   deploy-staging:
     name: Deploy to staging
     needs: ci
@@ -57,5 +82,3 @@ jobs:
         run: |
           curl --fail --silent --show-error --request POST "$COOLIFY_WEBHOOK" \
             --header "Authorization: Bearer $COOLIFY_TOKEN"
-
-            

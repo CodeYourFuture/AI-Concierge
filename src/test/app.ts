@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { RATE_LIMIT_MESSAGES } from "../app.js";
+import { createTrustedProxies, toClientKey } from "../security/clientKey.js";
+import { RateLimiter } from "../security/rateLimiter.js";
+import { HUMAN_HANDOFF_REPLY } from "../utils/stateMachine.js";
+import { answering, chat, consoleOutput, fakeGemini, QUESTION, startApp } from "./helpers.js";
+
+const HUMAN_SUPPORT = { reply: HUMAN_HANDOFF_REPLY, confidence: 0, topic: "learning-support", handoff: true };
+
+test("routes /health, the page files, unknown paths and other methods", async (t) => {
+	const url = await startApp(t, undefined);
+	const health = await fetch(`${url}/health`);
+	assert.equal(health.status, 200);
+	assert.deepEqual(await health.json(), { status: "ok" });
+
+	const page = await fetch(`${url}/`);
+	assert.equal(page.status, 200);
+	assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
+
+	const missing = await fetch(`${url}/secret.txt`);
+	assert.equal(missing.status, 404);
+	assert.deepEqual(await missing.json(), { error: "Not found" });
+
+	const deleted = await fetch(`${url}/`, { method: "DELETE" });
+	assert.equal(deleted.status, 405);
+	assert.deepEqual(await deleted.json(), { error: "Method not allowed" });
+});
+
+test("a question is answered through Gemini, and a greeting without it", async (t) => {
+	const gemini = fakeGemini(answering("You can apply through the CYF website."));
+	const url = await startApp(t, gemini);
+	const response = await chat(url);
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), {
+		safeUserMessage: QUESTION,
+		piiRedacted: false,
+		result: { reply: "You can apply through the CYF website.", confidence: 0.95, topic: "cyf-training", handoff: false },
+	});
+	assert.equal(gemini.calls, 1);
+
+	assert.equal((await chat(url, "hi")).status, 200);
+	assert.equal(gemini.calls, 1, "greetings are answered without Gemini");
+});
+
+test("bad requests get 400 with a message", async (t) => {
+	const url = await startApp(t, undefined);
+	const cases = [
+		["{not json", "Please send a valid, small JSON message."],
+		[JSON.stringify({ message: "x".repeat(25_000), history: { messages: [] } }), "Please send a valid, small JSON message."],
+		[JSON.stringify({ message: QUESTION }), "Please send a message and conversation history."],
+	] as const;
+	for (const [body, error] of cases) {
+		const response = await fetch(`${url}/api/chat`, { method: "POST", body });
+		assert.equal(response.status, 400);
+		assert.deepEqual(await response.json(), { error });
+	}
+});
+
+test("Gemini's rate limit gives 429 with a message", async (t) => {
+	const url = await startApp(t, fakeGemini(() => {
+		throw Object.assign(new Error("quota"), { status: 429 });
+	}));
+	const response = await chat(url);
+	assert.equal(response.status, 429);
+	assert.deepEqual(await response.json(), {
+		error: "Gemini is rate-limited or out of quota. Check your Google AI Studio limits, or try again later.",
+	});
+});
+
+test("without Gemini, a question gets the human-support reply", async (t) => {
+	const response = await chat(await startApp(t, undefined));
+	assert.equal(response.status, 200);
+	assert.deepEqual((await response.json()).result, HUMAN_SUPPORT);
+});
+
+test("personal data is redacted from the message, and a model reply containing it is replaced", async (t) => {
+	const url = await startApp(t, fakeGemini(answering("Email someone@example.com to apply.")));
+	const body = await (await chat(url, `${QUESTION} My email is jane@example.com`)).json();
+	assert.equal(body.piiRedacted, true);
+	assert.ok(!body.safeUserMessage.includes("jane@example.com"));
+	assert.deepEqual(body.result, HUMAN_SUPPORT);
+});
+
+test("over the limit, a chat request gets 429 before its body is read; /health and pages are never limited", async (t) => {
+	const url = await startApp(t, undefined, { rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }) });
+	assert.equal((await chat(url, "hi")).status, 200);
+
+	const blocked = await fetch(`${url}/api/chat`, { method: "POST", body: "{not json" });
+	assert.equal(blocked.status, 429, "invalid JSON would get 400 if the body were read");
+	assert.equal(blocked.headers.get("retry-after"), "60");
+	assert.deepEqual(await blocked.json(), { error: RATE_LIMIT_MESSAGES.minute, retryAfterSeconds: 60 });
+
+	assert.equal((await fetch(`${url}/health`)).status, 200);
+	assert.equal((await fetch(`${url}/`)).status, 200);
+});
+
+test("behind a trusted proxy, each forwarded client has its own limit, and nothing identifying is logged", async (t) => {
+	const url = await startApp(t, fakeGemini(answering("You can apply through the CYF website.")), {
+		rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }),
+		trustedProxies: createTrustedProxies(["127.0.0.1"]),
+	});
+	const forwardedFor = (value: string) => chat(url, QUESTION, { "x-forwarded-for": value });
+	assert.equal((await forwardedFor("203.0.113.1")).status, 200);
+	assert.equal((await forwardedFor("203.0.113.2")).status, 200, "a second client has its own limit");
+	assert.equal((await forwardedFor("203.0.113.1")).status, 429);
+	assert.equal((await forwardedFor("198.51.100.9, 203.0.113.1")).status, 429, "a spoofed left-hand value doesn't escape");
+
+	const output = consoleOutput();
+	assert.notEqual(output, "", "the app's console output was captured");
+	const identifying = ["203.0.113.1", "203.0.113.2", "198.51.100.9", toClientKey("203.0.113.1"), toClientKey("203.0.113.2"), QUESTION];
+	for (const text of identifying) assert.ok(!output.includes(text), `the console output contains ${text}`);
+});

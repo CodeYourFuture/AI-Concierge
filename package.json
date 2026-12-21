@@ -11,18 +11,23 @@
     "test": "tsx --test src/test/*.ts src/test/*.mjs",
     "evaluate:faq": "tsx src/evaluation/evaluateFaq.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "migrate": "node-pg-migrate up -m migrations",
+    "migrate:down": "node-pg-migrate down -m migrations"
   },
   "dependencies": {
     "@google/genai": "^2.30.0",
     "@types/node": "^26.6.5",
     "dotenv": "^18.0.8",
+    "node-pg-migrate": "^9.0.1",
+    "pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "~6.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/pg": "^8.23.1",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "typescript-eslint": "^8.75.0"

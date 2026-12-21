@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 
 /** The one place the default Gemini model is written down. */
@@ -18,16 +19,36 @@ const optionalText = z.preprocess(
 	z.string().trim().optional(),
 );
 
+/** True for an IP address ("10.0.0.5") or a CIDR range ("10.0.0.0/8", "2001:db8::/32"). */
+function isIpOrCidr(value: string): boolean {
+	const [address = "", prefix, extra] = value.split("/");
+	const version = isIP(address);
+	if (version === 0 || extra !== undefined) return false;
+	return prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128));
+}
+
 const envSchema = z.object({
 	PORT: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).max(65_535).default(3000)),
 	GEMINI_API_KEY: optionalText,
+	DATABASE_URL: optionalText,
 	GEMINI_MODEL: optionalText.transform((value) => value ?? DEFAULT_GEMINI_MODEL),
 	LIVE_WEBSITE_URLS: optionalText.transform((value): readonly string[] => {
 		const urls = value?.split(",").map((url) => url.trim()).filter(Boolean) ?? [];
 		return urls.length > 0 ? urls : DEFAULT_LIVE_WEBSITE_URLS;
 	}),
+	// Per-client limits on POST /api/chat.
+	RATE_LIMIT_PER_MIN: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).default(20)),
+	RATE_LIMIT_PER_DAY: optionalText.pipe(z.coerce.number<string | undefined>().int().min(1).default(300)),
+	// The proxies whose X-Forwarded-For is trusted. Empty means the header is ignored.
+	TRUSTED_PROXIES: optionalText.transform((value, context): readonly string[] => {
+		const entries = value?.split(",").map((entry) => entry.trim()).filter(Boolean) ?? [];
+		for (const entry of entries.filter((entry) => !isIpOrCidr(entry))) {
+			context.addIssue({ code: "custom", message: `"${entry}" is not an IP address or CIDR range` });
+		}
+		return entries;
+	}),
 	// Planned settings get added here when their feature lands, e.g.
-	// NOTION_TOKEN (#42), RATE_LIMIT_PER_MIN and DAILY_SPEND_CAP_USD (#44).
+	// NOTION_TOKEN (#42) and DAILY_SPEND_CAP_USD (#44).
 });
 
 export type AppConfig = Readonly<z.infer<typeof envSchema>>;

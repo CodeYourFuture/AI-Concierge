@@ -21,4 +21,7 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["node", "dist/server.js"]
+COPY migrations ./migrations
+# Migrations connect as MIGRATION_DATABASE_URL (the owner) when set, else DATABASE_URL.
+CMD ["sh", "-c", "MIGRATE_URL=\"${MIGRATION_DATABASE_URL:-$DATABASE_URL}\"; if [ -n \"$MIGRATE_URL\" ]; then DATABASE_URL=\"$MIGRATE_URL\" npm run migrate; fi && exec node dist/server.js"]
+
