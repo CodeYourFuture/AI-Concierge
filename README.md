@@ -91,6 +91,15 @@ Then set `DATABASE_URL` to `concierge_web` and `MIGRATION_DATABASE_URL` to the o
 
 The spend ledger tests need this database. Tests don't read `.env`, so export `DATABASE_URL` in the shell and run `npm run migrate` first. Without `DATABASE_URL`, they're skipped. They never delete rows, so leftover test rows dated 2001 build up in the local or CI database they run against.
 
+## Security
+
+- Every response, pages and API alike, carries one shared set of browser-security headers (`SECURITY_HEADERS` in `src/app.ts`): a strict Content-Security-Policy, `nosniff`, no framing, no referrer, and HSTS. Embedding on the CYF website (#33) will need `frame-ancestors` to allow that site.
+- An unexpected error in a request answers `500` and is logged; it does not crash the server.
+- CI runs `npm audit --omit=dev --audit-level=high`, so a high or critical advisory in a production dependency fails the build.
+- Dependabot opens one grouped pull request a week each for npm, GitHub Actions and the Docker base image. Security fixes arrive straight away.
+- Build tools (`tsx`, `typescript`, `@types/node`) are dev dependencies, so they are not in the production image.
+- Secret scanning and push protection are on for the repository (Settings → Code security).
+
 ## Useful commands
 
 ```sh
