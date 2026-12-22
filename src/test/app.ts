@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RATE_LIMIT_MESSAGES } from "../app.js";
+import { createTrustedProxies, toClientKey } from "../security/clientKey.js";
+import { RateLimiter } from "../security/rateLimiter.js";
 import { HUMAN_HANDOFF_REPLY } from "../utils/stateMachine.js";
-import { answering, chat, fakeGemini, fakeLedger, QUESTION, startApp } from "./helpers.js";
+import { answering, chat, consoleOutput, fakeGemini, fakeLedger, QUESTION, startApp } from "./helpers.js";
 
 const HUMAN_SUPPORT = { reply: HUMAN_HANDOFF_REPLY, confidence: 0, topic: "learning-support", handoff: true };
 
@@ -83,4 +86,34 @@ test("personal data is redacted from the message, and a model reply containing i
 	assert.equal(body.piiRedacted, true);
 	assert.ok(!body.safeUserMessage.includes("jane@example.com"));
 	assert.deepEqual(body.result, HUMAN_SUPPORT);
+});
+
+test("over the limit, a chat request gets 429 before its body is read; /health and pages are never limited", async (t) => {
+	const url = await startApp(t, undefined, { rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }) });
+	assert.equal((await chat(url, "hi")).status, 200);
+
+	const blocked = await fetch(`${url}/api/chat`, { method: "POST", body: "{not json" });
+	assert.equal(blocked.status, 429, "invalid JSON would get 400 if the body were read");
+	assert.equal(blocked.headers.get("retry-after"), "60");
+	assert.deepEqual(await blocked.json(), { error: RATE_LIMIT_MESSAGES.minute, retryAfterSeconds: 60 });
+
+	assert.equal((await fetch(`${url}/health`)).status, 200);
+	assert.equal((await fetch(`${url}/`)).status, 200);
+});
+
+test("behind a trusted proxy, each forwarded client has its own limit, and nothing identifying is logged", async (t) => {
+	const url = await startApp(t, fakeGemini(answering("You can apply through the CYF website.")), {
+		rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }),
+		trustedProxies: createTrustedProxies(["127.0.0.1"]),
+	});
+	const forwardedFor = (value: string) => chat(url, QUESTION, { "x-forwarded-for": value });
+	assert.equal((await forwardedFor("203.0.113.1")).status, 200);
+	assert.equal((await forwardedFor("203.0.113.2")).status, 200, "a second client has its own limit");
+	assert.equal((await forwardedFor("203.0.113.1")).status, 429);
+	assert.equal((await forwardedFor("198.51.100.9, 203.0.113.1")).status, 429, "a spoofed left-hand value doesn't escape");
+
+	const output = consoleOutput();
+	assert.notEqual(output, "", "the app's console output was captured");
+	const identifying = ["203.0.113.1", "203.0.113.2", "198.51.100.9", toClientKey("203.0.113.1"), toClientKey("203.0.113.2"), QUESTION];
+	for (const text of identifying) assert.ok(!output.includes(text), `the console output contains ${text}`);
 });

@@ -28,6 +28,9 @@ cp .env.example .env
 | `PORT` | No | `3000` | Port the server listens on. |
 | `LIVE_WEBSITE_URLS` | No | `https://codeyourfuture.io/train-with-us/` | Comma-separated codeyourfuture.io pages used for start-date questions. |
 | `DATABASE_URL` | No | (none) | Postgres connection string the app uses. Needed for model answers: without it they're turned off, because the spend cap can't be enforced. When set, migrations run at container start. Local: `postgres://postgres:postgres@localhost:5433/concierge` |
+| `RATE_LIMIT_PER_MIN` | No | `20` | Chat messages one client can send per minute. See [Rate limits](#rate-limits). |
+| `RATE_LIMIT_PER_DAY` | No | `300` | Chat messages one client can send per day. |
+| `TRUSTED_PROXIES` | No | (none) | Comma-separated IPs or CIDR ranges of the proxies in front of the app, whose `X-Forwarded-For` is trusted. Check the proxy chain first. |
 | `MIGRATION_DATABASE_URL` | No | `DATABASE_URL` | Connection string migrations use at container start. Set it to the database owner when `DATABASE_URL` is the least-privilege app user (see [Database](#database)). |
 
 All settings are read and checked in one place, `src/config.ts`. If a value is invalid (for example `PORT=abc`), the server stops at startup with a message naming the bad setting.
@@ -62,6 +65,18 @@ The actual runtime flow is:
 - The prompt includes only the retrieved evidence (default mode) or the full FAQ text in evaluation mode. The default production path uses retrieved context, not the full document.
 - The model must return structured JSON matching a schema with `reply`, `confidence`, `topic`, and `handoff`.
 - Unsupported topics, low confidence (< 0.78), explicit handoff flags, or Gemini failures route to a fixed human-support reply.
+
+## Rate limits
+
+Each client can send 20 chat messages a minute and 300 a day (`RATE_LIMIT_PER_MIN`, `RATE_LIMIT_PER_DAY`). Both limits refill gradually, not all at once. Only `POST /api/chat` is limited: `/health` and the page files never are.
+
+Over a limit, the request gets `429` with a `Retry-After` header and `{ error, retryAfterSeconds }`, before its body is read. The page shows the message ("You're sending messages a bit fast…" or "You've reached the daily message limit…") and keeps Send disabled until the wait is over.
+
+A client is identified by the IP address that connects to the app. `X-Forwarded-For` is used only when that address is in `TRUSTED_PROXIES`: it is read from the right, and the first address that isn't a trusted proxy is the client. With `TRUSTED_PROXIES` empty, everyone behind Coolify's proxy shares one limit. List only proxies, not ranges that clients connect from.
+
+**Before production:** confirm Coolify's proxy chain and set `TRUSTED_PROXIES`.
+
+Clients are tracked by a key: an HMAC of their IP address (for IPv6, its /64) with a random salt made at startup. The keys are pseudonymised personal data under UK GDPR, not anonymous. They are kept in memory only, never logged or saved, and removed within 24 hours and a minute of a client's last request. Limits are per running instance and start again from zero when it restarts.
 
 ## Database
 
