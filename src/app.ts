@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ConciergeReply,
 } from "./types/concierge.js";
+import { errorFields } from "./db/pool.js";
 import { sanitizeHistory, unavailableReply, type ConciergeService } from "./services/concierge.js";
 import { getConversationalReply } from "./services/concierge.matchers.js";
 import { clientKeyFor } from "./security/clientKey.js";
@@ -219,7 +220,13 @@ export function createRequestHandler(deps: AppDependencies): RequestListener {
     try {
       await routeRequest(request, response, deps);
     } catch (error) {
-      console.error(`Unexpected error on ${request.method} ${request.url}:`, error);
+      // Name and code only, like the rest of the logs: a message or query string could hold user data.
+      console.error("[http] unexpected_error", {
+        method: request.method,
+        // Split rather than new URL(), which can throw on a malformed URL: nothing here may throw.
+        path: (request.url ?? "/").split("?")[0],
+        ...errorFields(error),
+      });
       if (!response.headersSent) {
         sendJson(response, 500, { error: "Something went wrong. Please try again later." });
       } else {

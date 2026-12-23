@@ -45,14 +45,23 @@ test("pages, API answers and errors all carry the security headers", async (t) =
 });
 
 test("an unexpected error answers 500, is logged, and the app keeps serving", async (t) => {
-	const brokenLimiter = { check: () => { throw new Error("limiter exploded"); } } as unknown as RateLimiter;
+	const brokenLimiter = {
+		check: () => { throw Object.assign(new TypeError("limiter exploded for jo@example.com"), { code: "E_LIMITER" }); },
+	} as unknown as RateLimiter;
 	const url = await startApp(t, undefined, { rateLimiter: brokenLimiter });
 
-	const response = await chat(url);
+	const response = await fetch(`${url}/api/chat?email=jo@example.com`, { method: "POST", body: "{}" });
 	assert.equal(response.status, 500);
 	assert.deepEqual(await response.json(), { error: "Something went wrong. Please try again later." });
 	assert.equal(response.headers.get("x-content-type-options"), "nosniff");
-	assert.match(consoleOutput(), /Unexpected error on POST \/api\/chat:[\s\S]*limiter exploded/);
+
+	const log = consoleOutput();
+	assert.match(log, /\[http\] unexpected_error/);
+	assert.match(log, /method: 'POST'/);
+	assert.match(log, /path: '\/api\/chat'/);
+	assert.match(log, /name: 'TypeError'/);
+	assert.match(log, /code: 'E_LIMITER'/);
+	assert.doesNotMatch(log, /jo@example\.com/, "neither the error message nor the query string is logged");
 
 	assert.equal((await fetch(`${url}/health`)).status, 200, "the server is still up");
 });
