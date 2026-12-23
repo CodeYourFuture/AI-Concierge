@@ -191,7 +191,7 @@ async function handleChat(
       : undefined;
     sendJson(response, status === 429 ? 429 : 503, {
       error: status === 429
-        ? "Gemini is rate-limited or out of quota. Check your Google AI Studio limits, or try again later."
+        ? "The concierge is busy right now. Please try again in a moment."
         : "The concierge is temporarily unavailable. Please try again later.",
     });
     return;

@@ -4,7 +4,7 @@ import { RATE_LIMIT_MESSAGES, SECURITY_HEADERS } from "../app.js";
 import { createTrustedProxies, toClientKey } from "../security/clientKey.js";
 import { RateLimiter } from "../security/rateLimiter.js";
 import { HUMAN_HANDOFF_REPLY } from "../utils/stateMachine.js";
-import { answering, chat, consoleOutput, fakeGemini, QUESTION, startApp } from "./helpers.js";
+import { answering, chat, consoleOutput, fakeGemini, fakeLedger, QUESTION, startApp } from "./helpers.js";
 
 const HUMAN_SUPPORT = { reply: HUMAN_HANDOFF_REPLY, confidence: 0, topic: "learning-support", handoff: true };
 
@@ -87,15 +87,21 @@ test("bad requests get 400 with a message", async (t) => {
 	}
 });
 
-test("Gemini's rate limit gives 429 with a message", async (t) => {
+test("Gemini's rate limit gives 429 with a friendly message", async (t) => {
 	const url = await startApp(t, fakeGemini(() => {
 		throw Object.assign(new Error("quota"), { status: 429 });
-	}));
+	}), { ledger: fakeLedger({ allow: true }) });
 	const response = await chat(url);
 	assert.equal(response.status, 429);
-	assert.deepEqual(await response.json(), {
-		error: "Gemini is rate-limited or out of quota. Check your Google AI Studio limits, or try again later.",
-	});
+	assert.deepEqual(await response.json(), { error: "The concierge is busy right now. Please try again in a moment." });
+});
+
+test("when the spend ledger refuses, a question gets the human-support reply in the usual shape", async (t) => {
+	const gemini = fakeGemini(answering("You can apply through the CYF website."));
+	const response = await chat(await startApp(t, gemini, { ledger: fakeLedger({ allow: false }) }));
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), { safeUserMessage: QUESTION, piiRedacted: false, result: HUMAN_SUPPORT });
+	assert.equal(gemini.calls, 0);
 });
 
 test("without Gemini, a question gets the human-support reply", async (t) => {
