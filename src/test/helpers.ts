@@ -12,7 +12,7 @@ import { createTrustedProxies } from "../security/clientKey.js";
 import { RateLimiter } from "../security/rateLimiter.js";
 import { ConciergeService, type GeminiClient } from "../services/concierge.js";
 import type { SpendLedger } from "../services/spendLedger.js";
-import { extractApprovedEmails } from "../utils/piiScanner.js";
+import { buildAllowlist } from "../utils/piiScanner.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const [traineeFaq, volunteerFaq] = await Promise.all([
@@ -88,7 +88,7 @@ export async function startApp(
 	for (const method of ["log", "warn", "error"] as const) t.mock.method(console, method, () => undefined);
 	const server = createServer(createRequestHandler({
 		service: gemini === undefined ? undefined : conciergeService(gemini, ledger),
-		approvedFaqEmails: extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`),
+		approvedFaqValues: buildAllowlist(`${traineeFaq}\n${volunteerFaq}`),
 		rateLimiter: new RateLimiter({ perMinute: 1000, perDay: 1000 }),
 		trustedProxies: createTrustedProxies([]),
 		...limits,

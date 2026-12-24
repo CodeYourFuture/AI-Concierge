@@ -58,7 +58,7 @@ The actual runtime flow is:
 
 - The browser sends `POST /api/chat` with `{ message, history }`.
 - The server validates the payload, limits the JSON body, and rejects oversized or replies containing detected personal information.
-- The message and recent history are redacted for email, phone, and common introduced names before they are sent to the model.
+- The message and recent history are redacted for email, phone numbers, other numbers of 9 or more digits that aren't dates, common introduced names and personal financial details before they are sent to the model. Values published in the FAQs are kept.
 - Only the 8 most recent messages are sent to the model, and each is trimmed to 2,000 characters. Both limits live in `src/config.ts`.
 - At startup it reads both FAQ files and parses them into question/answer entries with their section context.
 - Retrieval is lexical: it tokenises the query, expands a small synonym list (for example `join`, `apply`, `signup`, `volunteer`), and ranks the most relevant FAQ entries. It does not use embeddings or PostgreSQL/vector storage.

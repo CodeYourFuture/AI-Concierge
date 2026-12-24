@@ -88,6 +88,12 @@ test("personal data is redacted from the message, and a model reply containing i
 	assert.deepEqual(body.result, HUMAN_SUPPORT);
 });
 
+test("a model reply with a phone number that isn't in the FAQs is replaced with the human-support reply", async (t) => {
+	const url = await startApp(t, fakeGemini(answering("Call 07700 900123 to apply.")));
+	const body = await (await chat(url)).json();
+	assert.deepEqual(body, { safeUserMessage: QUESTION, piiRedacted: true, result: HUMAN_SUPPORT });
+});
+
 test("over the limit, a chat request gets 429 before its body is read; /health and pages are never limited", async (t) => {
 	const url = await startApp(t, undefined, { rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }) });
 	assert.equal((await chat(url, "hi")).status, 200);
