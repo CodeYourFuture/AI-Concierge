@@ -127,7 +127,7 @@ async function sendMessage(message) {
     ].slice(-MAX_HISTORY_MESSAGES);
 
     if (finalData.piiRedacted) {
-      notice.textContent = "We removed contact or identifying details before processing your message.";
+      notice.textContent = "We removed personal details (like names, phone numbers or addresses) before processing your message.";
     }
   } catch (error) {
     typingIndicator.remove();
