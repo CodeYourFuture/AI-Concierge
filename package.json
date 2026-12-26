@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "migrate": "node-pg-migrate up -m migrations",
-    "migrate:down": "node-pg-migrate down -m migrations"
+    "migrate:down": "node-pg-migrate down -m migrations",
+    "sync": "node dist/sync/cli.js",
+    "sync:dev": "tsx src/sync/cli.ts"
   },
   "dependencies": {
     "@google/genai": "^2.30.0",

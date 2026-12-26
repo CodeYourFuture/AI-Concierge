@@ -97,3 +97,16 @@ test("fails fast on a bad rate limit or trusted proxy", () => {
 		assert.throws(() => loadConfig({ [name]: value }), new RegExp(`- ${name}:`), `${name}=${value}`);
 	}
 });
+test("reads a Notion FAQ page id from a dashed id, a bare id or a page URL", () => {
+	const dashed = "1a2b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d";
+	for (const value of [
+		dashed,
+		dashed.replace(/-/g, "").toUpperCase(),
+		"https://www.notion.so/codeyourfuture/Cafe-Bed-FAQ-1a2b3c4d5e6f4a8b9c0d1e2f3a4b5c6d?pvs=4",
+		"https://codeyourfuture.notion.site/1a2b3c4d5e6f4a8b9c0d1e2f3a4b5c6d#abcdef0123456789abcdef0123456789",
+	]) {
+		assert.equal(loadConfig({ NOTION_TRAINEE_FAQ_PAGE_ID: value }).NOTION_TRAINEE_FAQ_PAGE_ID, dashed, value);
+	}
+	assert.equal(loadConfig({ NOTION_VOLUNTEER_FAQ_PAGE_ID: " " }).NOTION_VOLUNTEER_FAQ_PAGE_ID, undefined);
+	assert.throws(() => loadConfig({ NOTION_VOLUNTEER_FAQ_PAGE_ID: "Volunteer FAQ" }), /- NOTION_VOLUNTEER_FAQ_PAGE_ID:/);
+});
