@@ -58,13 +58,27 @@ The actual runtime flow is:
 
 - The browser sends `POST /api/chat` with `{ message, history }`.
 - The server validates the payload, limits the JSON body, and rejects oversized or replies containing detected personal information.
-- The message and recent history are redacted for email, phone numbers, other numbers of 9 or more digits that aren't dates, common introduced names and personal financial details before they are sent to the model. Values published in the FAQs are kept.
+- Personal details are removed from the message and recent history before they are sent to the model. See [Privacy: what we redact](#privacy-what-we-redact).
 - Only the 8 most recent messages are sent to the model, and each is trimmed to 2,000 characters. Both limits live in `src/config.ts`.
 - At startup it reads both FAQ files and parses them into question/answer entries with their section context.
 - Retrieval is lexical: it tokenises the query, expands a small synonym list (for example `join`, `apply`, `signup`, `volunteer`), and ranks the most relevant FAQ entries. It does not use embeddings or PostgreSQL/vector storage.
 - The prompt includes only the retrieved evidence (default mode) or the full FAQ text in evaluation mode. The default production path uses retrieved context, not the full document.
 - The model must return structured JSON matching a schema with `reply`, `confidence`, `topic`, and `handoff`.
 - Unsupported topics, low confidence (< 0.78), explicit handoff flags, or Gemini failures route to a fixed human-support reply.
+
+## Privacy: what we redact
+
+Before a message and its history go to the model, we replace the personal details we detect with markers such as `[REDACTED PHONE]`. Model replies are scanned too: if one contains personal details that aren't in CYF's published content, the user gets the human-support reply instead.
+
+**Redacted:** emails, phone and long ID numbers, National Insurance numbers, postcodes, street addresses, dates of birth, and names after an introduction such as "my name is".
+
+**Kept on purpose:** dates, prices, ages, short numbers, area codes like `E1`, and health, religion and immigration status. People need to mention these to get the right answer.
+
+**This is best-effort.** Some details get through, such as `Sara here` or `5 Church Way`. Known misses are the `test.todo` entries in `src/test/piiScanner.ts`. We also don't store transcripts, use a paid Gemini API tier, and log metadata only, never message text.
+
+**Allowlist:** details CYF publishes, such as its email addresses, are never redacted. The list is built from the FAQ files at startup. Once answers come from Notion, it must be built from the synced content instead.
+
+**To change a pattern,** add a case to `src/test/fixtures/piiCorpus.ts`, watch it fail, then edit `src/utils/piiScanner.ts`.
 
 ## Rate limits
 
