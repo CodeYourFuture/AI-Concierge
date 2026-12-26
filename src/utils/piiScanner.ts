@@ -64,14 +64,20 @@ const NAME_WORD = String.raw`\p{Lu}[\p{Ll}\p{M}'’-]*(?:\p{Lu}[\p{Ll}\p{M}]+)?`
 // Capitalised words after a weak cue that say something else about the person ("I'm Ukrainian and want to join").
 const NOT_NAMES = [
   "Afghan", "Arabic", "Blind", "British", "Buddhist", "Christian", "Colombian", "Dari", "Deaf", "Disabled",
-  "Employed", "English", "Eritrean", "Ethiopian", "Farsi", "Fine", "French", "Ghanaian", "Here", "Hindu",
-  "Interested", "Iranian", "Iraqi", "Jewish", "Kurdish", "Looking", "Muslim", "New", "Nigerian", "Not",
-  "Pashto", "Persian", "Polish", "Portuguese", "Ready", "Retired", "Romanian", "Sikh", "Somali", "Sorry",
-  "Spanish", "Sudanese", "Syrian", "Tigrinya", "Turkish", "Ukrainian", "Unemployed", "Venezuelan",
+  "Employed", "English", "Eritrean", "Ethiopian", "Farsi", "Fine", "French", "Friday", "Ghanaian", "Here",
+  "Hindu", "Interested", "Iranian", "Iraqi", "Jewish", "Kurdish", "Looking", "Monday", "Muslim", "New",
+  "Nigerian", "Not", "Pashto", "Persian", "Polish", "Portuguese", "Ready", "Retired", "Romanian", "Saturday",
+  "Sikh", "Somali", "Sorry", "Spanish", "Sudanese", "Sunday", "Syrian", "Thursday", "Tigrinya", "Tuesday",
+  "Turkish", "Ukrainian", "Unemployed", "Venezuelan", "Wednesday",
 ];
 // Words that are never part of a street name but often follow a number in a travel question.
 const TRAVEL_WORD = String.raw`(?:to|from|near|at|in|on|via|minutes?|mins?|hours?|miles?)${WORD_END}`;
-const STREET = String.raw`(?:street|road|avenue|lane|close|drive|crescent|grove|terrace|gardens|square|mews|parade|(?:st|rd|ave)\.?)`;
+const STREET = String.raw`(?:street|road|avenue|lane|crescent|grove|terrace|gardens|square|mews|parade|(?:st|rd|ave)\.?)`;
+
+// A house number such as 12, 12a or 4-6, and the edges of a whole address.
+const HOUSE_NUMBER = String.raw`\d{1,4}[a-zA-Z]?(?:-\d{1,4}[a-zA-Z]?)?`;
+const ADDRESS_START = String.raw`(?<![\p{L}\p{N}])`;
+const ADDRESS_END = String.raw`(?![\p{L}\p{N}])`;
 
 // Order matters: once a value is replaced, later detectors can't see it. NI numbers, postcodes and dates all
 // contain digits, so they go before the generic phone/ID number rule.
@@ -105,13 +111,25 @@ const DETECTORS: readonly Detector[] = [
   },
   {
     // A house number, up to three words and a street word, or a flat number. Way, walk, view, hill, place, court
-    // and row aren't street words here, because of false positives ("it takes 10 minutes to walk"). Not detected
-    // on purpose: whatever follows "I live at" ("I live at home") and a street with no number ("on Baker Street").
+    // and row aren't street words here, because of false positives ("it takes 10 minutes to walk"). Close and drive
+    // are handled by the capital-only rule below. Not detected on purpose: whatever follows "I live at"
+    // ("I live at home") and a street with no number ("on Baker Street").
     // The words can't be travel words, so "a 20 minute drive" and "the 345 bus to Stockwell Road" stay.
     category: "address",
     pattern: new RegExp(
-      String.raw`(?<![\p{L}\p{N}])(?:\d{1,4}[a-z]?(?:-\d{1,4}[a-z]?)?(?:\s+(?!${TRAVEL_WORD})[\p{L}\p{M}'’-]+){1,3}\s+${STREET}|(?:flat|apartment|apt\.?)\s+\d{1,4}[a-z]?)(?![\p{L}\p{N}])`,
+      String.raw`${ADDRESS_START}(?:${HOUSE_NUMBER}(?:\s+(?!${TRAVEL_WORD})[\p{L}\p{M}'’-]+){1,3}\s+${STREET}|(?:flat|apartment|apt\.?)\s+\d{1,4}[a-zA-Z]?)${ADDRESS_END}`,
       "giu",
+    ),
+    replacement: "[REDACTED ADDRESS]",
+  },
+  {
+    // Close and Drive are common in lowercase ("close to Easter", "drive to class"), so only a capitalised one
+    // counts, after 1 to 3 capitalised words: "I live at 5 Elm Close", "12a Oak Tree Drive". No i flag, so the
+    // words are checked as written. "5 elm close" and "12 oak drive" are known misses.
+    category: "address",
+    pattern: new RegExp(
+      String.raw`${ADDRESS_START}${HOUSE_NUMBER}(?:\s+\p{Lu}[\p{Ll}\p{M}'’-]*){1,3}\s+(?:Close|Drive)${ADDRESS_END}`,
+      "gu",
     ),
     replacement: "[REDACTED ADDRESS]",
   },

@@ -78,11 +78,17 @@ export const PII_CORPUS: readonly PiiCase[] = [
 	{ id: "address-06", text: "I'm in Apartment 12 on the second floor.", mustRemove: ["Apartment 12"], mustKeep: ["on the second floor."], categories: ["address"] },
 	{ id: "address-07", text: "i live at 9 elm grove", mustRemove: ["9 elm grove"], categories: ["address"] },
 	{ id: "address-08", text: "Please send it to 31 Mill Lane, LS6 2AB", mustRemove: ["31 Mill Lane", "LS6 2AB"], categories: ["address", "postcode"] },
+	{ id: "address-09", text: "I live at 5 Elm Close", mustRemove: ["5 Elm Close"], mustKeep: ["I live at"], categories: ["address"] },
+	{ id: "address-10", text: "12a Oak Tree Drive, Leeds", mustRemove: ["12a Oak Tree Drive"], mustKeep: [", Leeds"], categories: ["address"] },
 	...unchanged("address-keep", [
 		"It takes 10 minutes to walk from the station",
 		"Is the class near St Pancras?",
 		"I live at home with my kids",
 		"There are 3 ways to apply",
+		"Is the 31 January deadline close?",
+		"Is the deadline 15 March close to Easter?",
+		"Does session 2 finish close to 5pm?",
+		"I have 2 kids and drive to class",
 	]),
 
 	{
@@ -134,6 +140,7 @@ export const PII_CORPUS: readonly PiiCase[] = [
 		"I'm 34 and unemployed",
 		"I'm New here.",
 		"I am Interested in Intro to Digital",
+		"Call me Monday.",
 	]),
 	{
 		id: "mixed-01",

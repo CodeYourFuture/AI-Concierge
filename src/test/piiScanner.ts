@@ -54,6 +54,8 @@ for (const [input, why] of [
 	["Sara here, quick question", "nothing before the name says it is one"],
 	["sara dot yusuf at example dot org", "only emails written with @ are detected"],
 	["5 Church Way", "way, walk, view, hill, place, court and row aren't street words, to avoid false positives"],
+	["5 elm close", "close and drive are only detected with a capital, so lowercase ones aren't"],
+	["12 oak drive", "close and drive are only detected with a capital, so lowercase ones aren't"],
 	["I live in E1", "an outward code alone names an area, and is too short to tell from other codes"],
 	["My account number is 31926819", "it has fewer than 9 digits, like an order number, and there's no bank-account cue"],
 	["My reference is UC123456789", "the number pattern can't start right after a letter"],
