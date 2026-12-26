@@ -12,7 +12,7 @@ import { RateLimiter } from "./security/rateLimiter.js";
 import { ConciergeService } from "./services/concierge.js";
 import { LiveWebsiteContext } from "./services/liveWebsite.js";
 import { PostgresSpendLedger } from "./services/spendLedger.js";
-import { extractApprovedEmails } from "./utils/piiScanner.js";
+import { buildAllowlist } from "./utils/piiScanner.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -24,7 +24,7 @@ const [traineeFaq, volunteerFaq] = await Promise.all([
   readFile(join(projectRoot, "Trainee FAQ.md"), "utf8"),
   readFile(join(projectRoot, "Volunteer FAQ.md"), "utf8"),
 ]);
-const approvedFaqEmails = extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`);
+const approvedFaqValues = buildAllowlist(`${traineeFaq}\n${volunteerFaq}`);
 // Model answers need the daily spend cap, and the cap needs Postgres: without DATABASE_URL they stay off.
 const ledger = geminiClient === undefined || config.DATABASE_URL === undefined
   ? undefined
@@ -63,7 +63,7 @@ if (config.TRUSTED_PROXIES.length === 0) {
 
 const server = createServer(createRequestHandler({
   service,
-  approvedFaqEmails,
+  approvedFaqValues,
   rateLimiter,
   trustedProxies: createTrustedProxies(config.TRUSTED_PROXIES),
 }));

@@ -1,35 +1,66 @@
+export type PiiCategory = "email" | "phone number" | "id number" | "name" | "financial";
+
 export interface RedactionResult {
   readonly text: string;
   readonly redacted: boolean;
-  readonly categories: readonly ("email" | "phone number" | "name" | "financial")[];
+  readonly categories: readonly PiiCategory[];
 }
 
-type PiiCategory = RedactionResult["categories"][number];
 export interface RedactionOptions {
-  /** Addresses published in trusted FAQ content; never use user-provided text here. */
-  readonly allowedEmails?: readonly string[];
+  /** Values from buildAllowlist, kept wherever they appear. Published in trusted content, never use user-provided text. */
+  readonly allowlist?: ReadonlySet<string>;
 }
 
-const PII_PATTERNS: ReadonlyArray<{
+interface Detector {
   readonly category: PiiCategory;
+  /** Must have the g flag. */
   readonly pattern: RegExp;
   readonly replacement: string;
-}> = [
+  /** A capture group kept before the replacement, as `<group text> <replacement>`. */
+  readonly keepGroup?: number;
+  /** Returns false to leave the match alone. */
+  readonly accept?: (match: string) => boolean;
+}
+
+// A run of digits that may be a phone or ID number. It can't start right after a currency sign or a word character.
+const NUMBER_CANDIDATE = /(?<![\w£$€])\+?\d[\d ().-]{6,}\d(?!\w)/g;
+const DATE = /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/. ]\d{1,2}[-/. ](?:\d{4}|\d{2}))$/;
+
+/** True for a number candidate that isn't a date and has at least 9 digits. */
+function isLongNumber(match: string): boolean {
+  // UK phone numbers have 10 or 11 digits and most international ones 9 to 15.
+  return !DATE.test(match) && match.replace(/\D/g, "").length >= 9;
+}
+
+const startsLikePhone = (match: string): boolean => /^[+0]/.test(match);
+
+// Order matters: a replaced value can't be seen by later detectors, so specific detectors go before the
+// generic phone/ID number rule.
+const DETECTORS: readonly Detector[] = [
   {
-    category: "name",
-    pattern: /\b(?:[Mm]y name is|[Ii] am|[Ii]'m)\s+[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?\s+[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?\b/g,
-    replacement: "[REDACTED NAME]",
-  },
-  {
-  // These patterns cover common contact details and full names after common introductions.
     category: "email",
     pattern: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
     replacement: "[REDACTED EMAIL]",
   },
+  // Phone and ID numbers: two detectors share one pattern with opposite accept checks, which is less
+  // code than a detector that picks its category and replacement with a function.
   {
     category: "phone number",
-    pattern: /(?<!\w)(?:\+?\d[\d ().-]{6,}\d)(?!\w)/g,
+    pattern: NUMBER_CANDIDATE,
     replacement: "[REDACTED PHONE]",
+    accept: (match) => isLongNumber(match) && startsLikePhone(match),
+  },
+  {
+    category: "id number",
+    pattern: NUMBER_CANDIDATE,
+    replacement: "[REDACTED NUMBER]",
+    accept: (match) => isLongNumber(match) && !startsLikePhone(match),
+  },
+  {
+    // Full names after common introductions.
+    category: "name",
+    pattern: /\b(?:[Mm]y name is|[Ii] am|[Ii]'m)\s+[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?\s+[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?\b/g,
+    replacement: "[REDACTED NAME]",
   },
   {
     // Personal income disclosed about a partner or family member.
@@ -64,29 +95,27 @@ const PII_PATTERNS: ReadonlyArray<{
   },
 ];
 
+/** The form allowlist entries are stored and compared in: lowercase, whitespace collapsed to one space, trimmed. */
+function normalise(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 /**
- * Redacts recognized contact details,
- * and contextual personal financial disclosures.
+ * Redacts contact details, long ID numbers, full names after common introductions,
+ * and contextual personal financial disclosures, except values in `allowlist`.
  *
- * General costs, prices and expense questions are preserved.
+ * General costs, prices, dates, times and expense questions are preserved.
  */
-export function redactPii(input: string, options: RedactionOptions = {}): RedactionResult {
+export function redactPii(input: string, { allowlist }: RedactionOptions = {}): RedactionResult {
   let text = input;
   const categories = new Set<PiiCategory>();
-  const allowedEmails = new Set(
-    (options.allowedEmails ?? []).map((email) => email.toLowerCase()),
-  );
 
-  for (const { category, pattern, replacement } of PII_PATTERNS) {
-    pattern.lastIndex = 0;
-
-    const updated = text.replace(pattern, (match) => {
-      if (category === "email" && allowedEmails.has(match.toLowerCase())) return match;
+  for (const { category, pattern, replacement, keepGroup, accept } of DETECTORS) {
+    text = text.replace(pattern, (match: string, ...groups: (string | undefined)[]) => {
+      if (accept?.(match) === false || allowlist?.has(normalise(match))) return match;
       categories.add(category);
-      return replacement;
+      return keepGroup === undefined ? replacement : `${groups[keepGroup - 1] ?? ""} ${replacement}`;
     });
-
-    text = updated;
   }
 
   return {
@@ -96,17 +125,22 @@ export function redactPii(input: string, options: RedactionOptions = {}): Redact
   };
 }
 
-/** Extracts canonical addresses published in trusted FAQ text, including `name AT domain` forms. */
-export function extractApprovedEmails(approvedText: string): readonly string[] {
-  const emails = new Set<string>();
-  const publishedAddressPattern =
-    /\b([A-Z0-9._%+-]+)\s*(?:@|\bAT\b)\s*([A-Z0-9.-]+\.[A-Z]{2,})\b/gi;
-
-  for (const match of approvedText.matchAll(publishedAddressPattern)) {
-    const [, localPart, domain] = match;
-    if (localPart !== undefined && domain !== undefined) {
-      emails.add(`${localPart}@${domain}`.toLowerCase());
+/**
+ * It stores every detector's matches, normalised, so a new detector is allowlisted with no extra code, and
+ * emails published as `name AT domain`, stored as `name@domain`.
+ */
+export function buildAllowlist(approvedText: string): ReadonlySet<string> {
+  const allowlist = new Set<string>();
+  for (const { pattern, accept } of DETECTORS) {
+    for (const [match] of approvedText.matchAll(pattern)) {
+      if (accept?.(match) !== false) allowlist.add(normalise(match));
     }
   }
-  return [...emails];
+
+  const publishedAddressPattern =
+    /\b([A-Z0-9._%+-]+)\s*(?:@|\bAT\b)\s*([A-Z0-9.-]+\.[A-Z]{2,})\b/gi;
+  for (const [, localPart, domain] of approvedText.matchAll(publishedAddressPattern)) {
+    allowlist.add(normalise(`${localPart}@${domain}`));
+  }
+  return allowlist;
 }

@@ -47,8 +47,8 @@ const mimeTypes: Readonly<Record<string, string>> = {
 export interface AppDependencies {
   /** Undefined when GEMINI_API_KEY is not set: model answers then use the human-support reply. */
   readonly service: ConciergeService | undefined;
-  /** Email addresses from the FAQs, which a model reply may contain. */
-  readonly approvedFaqEmails: readonly string[];
+  /** Values published in the FAQs (from buildAllowlist), which are never redacted. */
+  readonly approvedFaqValues: ReadonlySet<string>;
   /** Per-client limits on POST /api/chat. */
   readonly rateLimiter: RateLimiter;
   /** The proxies whose X-Forwarded-For is trusted to name the client (TRUSTED_PROXIES). */
@@ -133,7 +133,7 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
 async function handleChat(
   request: IncomingMessage,
   response: ServerResponse,
-  { service, approvedFaqEmails, rateLimiter, trustedProxies }: AppDependencies,
+  { service, approvedFaqValues, rateLimiter, trustedProxies }: AppDependencies,
 ): Promise<void> {
   // Checked before the body is read, so a blocked client costs almost nothing.
   const limit = rateLimiter.check(clientKeyFor(request, trustedProxies));
@@ -162,10 +162,13 @@ async function handleChat(
   }
 
   const input: ChatApiRequest = validated.data;
-  const safeUserMessage = redactPii(input.message);
+  // The user's text uses the allowlist too: CYF's own published details only make a question easier to
+  // answer, and the allowlist never contains a user's own details.
+  const redaction = { allowlist: approvedFaqValues };
+  const safeUserMessage = redactPii(input.message, redaction);
   const safeHistory: readonly ChatMessage[] = sanitizeHistory(input.history).map((item) => ({
     role: item.role,
-    content: redactPii(item.content).text,
+    content: redactPii(item.content, redaction).text,
   }));
 
   let result: ConciergeReply;
@@ -197,7 +200,7 @@ async function handleChat(
     });
     return;
   }
-  const safeReply = redactPii(result.reply, { allowedEmails: approvedFaqEmails });
+  const safeReply = redactPii(result.reply, redaction);
   const finalResult = safeReply.redacted
     ? unavailableReply("model_reply_contained_sensitive_data", {
       categories: safeReply.categories,
