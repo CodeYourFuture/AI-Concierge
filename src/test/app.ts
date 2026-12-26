@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RATE_LIMIT_MESSAGES } from "../app.js";
+import { RATE_LIMIT_MESSAGES, SECURITY_HEADERS } from "../app.js";
 import { createTrustedProxies, toClientKey } from "../security/clientKey.js";
 import { RateLimiter } from "../security/rateLimiter.js";
 import { HUMAN_HANDOFF_REPLY } from "../utils/stateMachine.js";
@@ -25,6 +25,45 @@ test("routes /health, the page files, unknown paths and other methods", async (t
 	const deleted = await fetch(`${url}/`, { method: "DELETE" });
 	assert.equal(deleted.status, 405);
 	assert.deepEqual(await deleted.json(), { error: "Method not allowed" });
+});
+
+test("pages, API answers and errors all carry the security headers", async (t) => {
+	const url = await startApp(t, undefined);
+	const responses = [
+		await fetch(`${url}/`),
+		await fetch(`${url}/app.js`),
+		await fetch(`${url}/health`),
+		await fetch(`${url}/secret.txt`),
+		await chat(url, "hi"),
+	];
+	for (const response of responses) {
+		for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+			assert.equal(response.headers.get(name), value, `${response.url} ${name}`);
+		}
+	}
+	assert.match(SECURITY_HEADERS["content-security-policy"] ?? "", /frame-ancestors 'none'/);
+});
+
+test("an unexpected error answers 500, is logged, and the app keeps serving", async (t) => {
+	const brokenLimiter = {
+		check: () => { throw Object.assign(new TypeError("limiter exploded for jo@example.com"), { code: "E_LIMITER" }); },
+	} as unknown as RateLimiter;
+	const url = await startApp(t, undefined, { rateLimiter: brokenLimiter });
+
+	const response = await fetch(`${url}/api/chat?email=jo@example.com`, { method: "POST", body: "{}" });
+	assert.equal(response.status, 500);
+	assert.deepEqual(await response.json(), { error: "Something went wrong. Please try again later." });
+	assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+
+	const log = consoleOutput();
+	assert.match(log, /\[http\] unexpected_error/);
+	assert.match(log, /method: 'POST'/);
+	assert.match(log, /path: '\/api\/chat'/);
+	assert.match(log, /name: 'TypeError'/);
+	assert.match(log, /code: 'E_LIMITER'/);
+	assert.doesNotMatch(log, /jo@example\.com/, "neither the error message nor the query string is logged");
+
+	assert.equal((await fetch(`${url}/health`)).status, 200, "the server is still up");
 });
 
 test("a question is answered through Gemini, and a greeting without it", async (t) => {

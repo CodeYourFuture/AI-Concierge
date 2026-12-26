@@ -111,6 +111,15 @@ Each Gemini call reserves its worst-case cost in Postgres before it's made, then
 
 **Before deploying:** in Coolify, on staging and production, set `DATABASE_URL` to the least-privilege app user and `MIGRATION_DATABASE_URL` to the owner (see [Database](#database)). Without the owner's URL, the start-up migration fails and the container won't start.
 
+## Security
+
+- Every response, pages and API alike, carries one shared set of browser-security headers (`SECURITY_HEADERS` in `src/app.ts`): a strict Content-Security-Policy, `nosniff`, no framing, no referrer, and HSTS. Embedding on the CYF website (#33) will need `frame-ancestors` to allow that site.
+- An unexpected error in a request answers `500` and is logged; it does not crash the server.
+- CI runs `npm audit --omit=dev --audit-level=high`, so a high or critical advisory in a production dependency fails the build.
+- Dependabot opens one grouped pull request a week each for npm, GitHub Actions and the Docker base image. Security fixes arrive straight away.
+- Build tools (`tsx`, `typescript`, `@types/node`) are dev dependencies, so they are not in the production image.
+- Secret scanning and push protection are on for the repository (Settings → Code security).
+
 ## Useful commands
 
 ```sh

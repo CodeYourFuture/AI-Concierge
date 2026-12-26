@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ConciergeReply,
 } from "./types/concierge.js";
+import { errorFields } from "./db/pool.js";
 import { sanitizeHistory, unavailableReply, type ConciergeService } from "./services/concierge.js";
 import { getConversationalReply } from "./services/concierge.matchers.js";
 import { clientKeyFor } from "./security/clientKey.js";
@@ -60,13 +61,39 @@ export const RATE_LIMIT_MESSAGES = {
   day: "You've reached the daily message limit. Please try again later.",
 } as const;
 
-/** Sends JSON with the privacy and browser-security headers used by the API, plus any extra `headers`. */
+/**
+ * Browser-security headers sent on every response, pages and API alike.
+ * frame-ancestors 'none' blocks embedding; #33 (embed on the CYF website) will need to allow that site.
+ */
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy": [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "font-src 'self'",
+    "img-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; "),
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  // Browsers only act on this over HTTPS, which Coolify's proxy provides.
+  "strict-transport-security": "max-age=31536000",
+};
+
+/** Sends JSON with the security headers and no caching, plus any extra `headers`. */
 function sendJson(response: ServerResponse, statusCode: number, body: unknown, headers: Record<string, string> = {}): void {
   response.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     ...headers,
   });
   response.end(JSON.stringify(body));
@@ -95,10 +122,9 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
   const filePath = join(publicRoot, filename);
   const content = await readFile(filePath);
   response.writeHead(200, {
+    ...SECURITY_HEADERS,
     "content-type": mimeTypes[extname(filename)] ?? "application/octet-stream",
     "cache-control": "no-cache",
-    "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
   });
   response.end(content);
 }
@@ -185,26 +211,49 @@ async function handleChat(
   });
 }
 
-/** The server's request listener. Dependencies are passed in so tests can run it with a fake Gemini client. */
+/**
+ * The server's request listener. Dependencies are passed in so tests can run it with a fake Gemini client.
+ * An unexpected error answers 500 and is logged; it never escapes, so it cannot crash the process.
+ */
 export function createRequestHandler(deps: AppDependencies): RequestListener {
-  // Route health checks, chat requests, and static page assets to their handlers.
   return async (request, response) => {
-    const requestUrl = new URL(request.url ?? "/", "http://localhost");
-    if (request.method === "GET" && requestUrl.pathname === "/health") {
-      sendJson(response, 200, { status: "ok" });
-      return;
+    try {
+      await routeRequest(request, response, deps);
+    } catch (error) {
+      // Name and code only, like the rest of the logs: a message or query string could hold user data.
+      console.error("[http] unexpected_error", {
+        method: request.method,
+        // Split rather than new URL(), which can throw on a malformed URL: nothing here may throw.
+        path: (request.url ?? "/").split("?")[0],
+        ...errorFields(error),
+      });
+      if (!response.headersSent) {
+        sendJson(response, 500, { error: "Something went wrong. Please try again later." });
+      } else {
+        // Part of a response has gone out, so a clean error body is no longer possible.
+        response.destroy();
+      }
     }
-
-    if (request.method === "POST" && requestUrl.pathname === "/api/chat") {
-      await handleChat(request, response, deps);
-      return;
-    }
-
-    if (request.method === "GET") {
-      await serveStatic(requestUrl.pathname, response);
-      return;
-    }
-
-    sendJson(response, 405, { error: "Method not allowed" });
   };
+}
+
+/** Routes health checks, chat requests, and static page assets to their handlers. */
+async function routeRequest(request: IncomingMessage, response: ServerResponse, deps: AppDependencies): Promise<void> {
+  const requestUrl = new URL(request.url ?? "/", "http://localhost");
+  if (request.method === "GET" && requestUrl.pathname === "/health") {
+    sendJson(response, 200, { status: "ok" });
+    return;
+  }
+
+  if (request.method === "POST" && requestUrl.pathname === "/api/chat") {
+    await handleChat(request, response, deps);
+    return;
+  }
+
+  if (request.method === "GET") {
+    await serveStatic(requestUrl.pathname, response);
+    return;
+  }
+
+  sendJson(response, 405, { error: "Method not allowed" });
 }
