@@ -4,7 +4,7 @@ import { RATE_LIMIT_MESSAGES, SECURITY_HEADERS } from "../app.js";
 import { createTrustedProxies, toClientKey } from "../security/clientKey.js";
 import { RateLimiter } from "../security/rateLimiter.js";
 import { HUMAN_HANDOFF_REPLY } from "../utils/stateMachine.js";
-import { answering, chat, consoleOutput, fakeGemini, fakeLedger, QUESTION, startApp } from "./helpers.js";
+import { answering, chat, consoleOutput, fakeLlm, fakeLedger, QUESTION, startApp } from "./helpers.js";
 
 const HUMAN_SUPPORT = { reply: HUMAN_HANDOFF_REPLY, confidence: 0, topic: "learning-support", handoff: true };
 
@@ -67,7 +67,7 @@ test("an unexpected error answers 500, is logged, and the app keeps serving", as
 });
 
 test("a question is answered through Gemini, and a greeting without it", async (t) => {
-	const gemini = fakeGemini(answering("You can apply through the CYF website."));
+	const gemini = fakeLlm(answering("You can apply through the CYF website."));
 	const url = await startApp(t, gemini);
 	const response = await chat(url);
 	assert.equal(response.status, 200);
@@ -97,7 +97,7 @@ test("bad requests get 400 with a message", async (t) => {
 });
 
 test("Gemini's rate limit gives 429 with a friendly message", async (t) => {
-	const url = await startApp(t, fakeGemini(() => {
+	const url = await startApp(t, fakeLlm(() => {
 		throw Object.assign(new Error("quota"), { status: 429 });
 	}), { ledger: fakeLedger({ allow: true }) });
 	const response = await chat(url);
@@ -106,7 +106,7 @@ test("Gemini's rate limit gives 429 with a friendly message", async (t) => {
 });
 
 test("when the spend ledger refuses, a question gets the human-support reply in the usual shape", async (t) => {
-	const gemini = fakeGemini(answering("You can apply through the CYF website."));
+	const gemini = fakeLlm(answering("You can apply through the CYF website."));
 	const response = await chat(await startApp(t, gemini, { ledger: fakeLedger({ allow: false }) }));
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), { safeUserMessage: QUESTION, piiRedacted: false, result: HUMAN_SUPPORT });
@@ -120,7 +120,7 @@ test("without Gemini, a question gets the human-support reply", async (t) => {
 });
 
 test("personal data is redacted from the message, and a model reply containing it is replaced", async (t) => {
-	const url = await startApp(t, fakeGemini(answering("Email someone@example.com to apply.")));
+	const url = await startApp(t, fakeLlm(answering("Email someone@example.com to apply.")));
 	const body = await (await chat(url, `${QUESTION} My email is jane@example.com`)).json();
 	assert.equal(body.piiRedacted, true);
 	assert.ok(!body.safeUserMessage.includes("jane@example.com"));
@@ -128,14 +128,14 @@ test("personal data is redacted from the message, and a model reply containing i
 });
 
 test("a model reply with a phone number that isn't in the FAQs is replaced with the human-support reply", async (t) => {
-	const url = await startApp(t, fakeGemini(answering("Call 07700 900123 to apply.")));
+	const url = await startApp(t, fakeLlm(answering("Call 07700 900123 to apply.")));
 	const body = await (await chat(url)).json();
 	assert.deepEqual(body, { safeUserMessage: QUESTION, piiRedacted: true, result: HUMAN_SUPPORT });
 });
 
 test("a reply quoting CYF's address from the FAQ is sent, and one with another address is replaced", async (t) => {
 	const replies = ["Post it to 234-244 Stockwell Rd, London, SW9 9SP.", "Post it to 12 Baker Street, NW1 6XE."];
-	const url = await startApp(t, fakeGemini(() => answering(replies.shift() ?? "")()));
+	const url = await startApp(t, fakeLlm(() => answering(replies.shift() ?? "")()));
 
 	const published = await (await chat(url)).json();
 	assert.equal(published.result.reply, "Post it to 234-244 Stockwell Rd, London, SW9 9SP.");
@@ -157,7 +157,7 @@ test("over the limit, a chat request gets 429 before its body is read; /health a
 });
 
 test("behind a trusted proxy, each forwarded client has its own limit, and nothing identifying is logged", async (t) => {
-	const url = await startApp(t, fakeGemini(answering("You can apply through the CYF website.")), {
+	const url = await startApp(t, fakeLlm(answering("You can apply through the CYF website.")), {
 		rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }),
 		trustedProxies: createTrustedProxies(["127.0.0.1"]),
 	});

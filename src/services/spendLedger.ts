@@ -3,21 +3,15 @@
  * A model call reserves its estimated cost first, then is settled to its actual cost or released.
  * Amounts are whole micro-dollars (1 USD = 1,000,000).
  */
-import type { GenerateContentResponseUsageMetadata } from "@google/genai";
 import type { Pool } from "pg";
 import { errorFields } from "../db/pool.js";
+import type { LlmUsage } from "../llm/types.js";
 
 /** Model prices in US dollars per million tokens, which is the same number as micro-dollars per token. */
 export interface TokenPrices {
 	readonly inputUsdPerMTok: number;
 	readonly outputUsdPerMTok: number;
 }
-
-/** The token counts Gemini bills, from a response's usageMetadata. Any of them can be missing. */
-export type TokenUsage = Pick<
-	GenerateContentResponseUsageMetadata,
-	"promptTokenCount" | "toolUsePromptTokenCount" | "candidatesTokenCount" | "thoughtsTokenCount"
->;
 
 /** Thinking is billed as output and can go past maxOutputTokens, so an estimate allows twice as many. */
 const OUTPUT_SAFETY_FACTOR = 2;
@@ -28,19 +22,13 @@ export function estimateMicros(promptChars: number, maxOutputTokens: number, pri
 }
 
 /**
- * A call's actual cost: prompt and tool-use tokens are input, answer and thinking tokens are output.
- * Undefined when there are no counts at all, so the caller can keep the reserved amount.
+ * A call's actual cost: input tokens are billed as input, answer and thinking tokens as output.
+ * Undefined when the provider sent no usage, so the caller can keep the reserved amount.
  */
-export function costMicros(usage: TokenUsage | undefined, prices: TokenPrices): number | undefined {
-	const counts = [
-		usage?.promptTokenCount,
-		usage?.toolUsePromptTokenCount,
-		usage?.candidatesTokenCount,
-		usage?.thoughtsTokenCount,
-	];
-	if (counts.every((count) => count === undefined)) return undefined;
-	const [prompt = 0, toolUse = 0, answer = 0, thoughts = 0] = counts;
-	return toMicros(prompt + toolUse, answer + thoughts, prices);
+export function costMicros(usage: LlmUsage | undefined, prices: TokenPrices): number | undefined {
+	// cachedInputTokens is already inside inputTokens, so it isn't added again.
+	if (usage === undefined) return undefined;
+	return toMicros(usage.inputTokens, usage.outputTokens + usage.thinkingTokens, prices);
 }
 
 /** Rounds up, so a cost is never under-counted. */
