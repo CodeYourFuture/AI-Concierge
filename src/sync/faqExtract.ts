@@ -9,8 +9,18 @@ import type { NotionBlock, NotionReader, NotionRichText } from "./notionClient.j
 
 export type Audience = "trainee" | "volunteer";
 
-/** Shared CYF mailboxes that answers may give out. Any other email address or phone number is redacted. */
-export const APPROVED_FAQ_CONTACTS = buildAllowlist("volunteering@codeyourfuture.io laptops@codeyourfuture.io");
+/**
+ * CYF's own contact details that answers may give out: shared mailboxes and the office address (the laptop
+ * return address). Any other email address, phone number, street address or postcode is redacted.
+ */
+export const APPROVED_FAQ_CONTACTS = buildAllowlist(
+	[
+		"volunteering@codeyourfuture.io",
+		"laptops@codeyourfuture.io",
+		"234-244 Stockwell Rd, London, SW9 9SP",
+		"234-244 Stockwell Road, London, SW9 9SP",
+	].join("\n"),
+);
 
 /** Stands in for a mention of a Notion user, so staff names never reach the knowledge base. */
 export const STAFF_MENTION_TEXT = "the CYF team";

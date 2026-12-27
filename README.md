@@ -123,7 +123,7 @@ The spend ledger and Notion sync tests need this database. Tests don't read `.en
 `npm run sync` copies the answers on the Trainee FAQ and Volunteer FAQ Notion pages into `chunks`, through the CYF AI Concierge Sync integration. Only those two pages are read: child pages and databases on them, such as Master FAQ Table and People, are never opened.
 
 - Each answer toggle is one chunk. The toggle's title is the question, its content is the answer, the nearest heading above it is the section, and the page sets the audience (`trainee` or `volunteer`). The toggle's block id identifies the answer across syncs.
-- Mentions of Notion users become "the CYF team". Email addresses and phone numbers are redacted, except the shared mailboxes in `APPROVED_FAQ_CONTACTS` (`src/sync/faqExtract.ts`).
+- Mentions of Notion users become "the CYF team". Personal details (see [Privacy: what we redact](#privacy-what-we-redact)) are redacted, except CYF's own contact details in `APPROVED_FAQ_CONTACTS` (`src/sync/faqExtract.ts`): the shared mailboxes and the office address. Add a new CYF address or mailbox there, with a test, or it will be redacted.
 - An answer whose content hash hasn't changed is not rewritten, so it won't be re-embedded (#15).
 - Answers that were removed or emptied are retired (`active = false`) in the same transaction. A page that is no longer shared with the integration, or is in the trash, has all its answers retired. Empty answers and unshared pages are recorded in `sync_page_errors` and logged.
 - A page with no toggles at all is treated as broken: the page fails, nothing on it is retired, and the run is `partial`.

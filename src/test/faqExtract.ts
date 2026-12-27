@@ -91,6 +91,26 @@ describe("readFaqPage", () => {
 		assert.deepEqual([...(answer?.redacted ?? [])].sort(), ["email", "phone number"]);
 	});
 
+	test("keeps CYF's office address, written either way, but redacts anyone else's", async () => {
+		const { answers } = await read([
+			[
+				toggle("How do I return my CYF laptop?", "t1"),
+				[
+					paragraph("Use the following address: CYF - 4th floor Blue Star House, 234-244 Stockwell Road, London, SW9 9SP, UK."),
+					paragraph("Or: 234-244 Stockwell Rd, London, SW9 9SP."),
+					paragraph("Not to my flat at 12 Elm Street, London, E1 6AN."),
+				],
+			],
+		]);
+		assert.equal(
+			answers[0]?.body,
+			"Use the following address: CYF - 4th floor Blue Star House, 234-244 Stockwell Road, London, SW9 9SP, UK.\n" +
+				"Or: 234-244 Stockwell Rd, London, SW9 9SP.\n" +
+				"Not to my flat at [REDACTED ADDRESS], London, [REDACTED POSTCODE].",
+		);
+		assert.deepEqual([...(answers[0]?.redacted ?? [])].sort(), ["address", "postcode"]);
+	});
+
 	test("keeps ids in link URLs, but redacts a link that holds a phone number or email", async () => {
 		const link = (label: string, href: string) => text(label, { href });
 		const { answers } = await read([
