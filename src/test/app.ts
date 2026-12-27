@@ -133,6 +133,16 @@ test("a model reply with a phone number that isn't in the FAQs is replaced with 
 	assert.deepEqual(body, { safeUserMessage: QUESTION, piiRedacted: true, result: HUMAN_SUPPORT });
 });
 
+test("a reply quoting CYF's address from the FAQ is sent, and one with another address is replaced", async (t) => {
+	const replies = ["Post it to 234-244 Stockwell Rd, London, SW9 9SP.", "Post it to 12 Baker Street, NW1 6XE."];
+	const url = await startApp(t, fakeGemini(() => answering(replies.shift() ?? "")()));
+
+	const published = await (await chat(url)).json();
+	assert.equal(published.result.reply, "Post it to 234-244 Stockwell Rd, London, SW9 9SP.");
+	assert.equal(published.result.handoff, false);
+	assert.deepEqual((await (await chat(url)).json()).result, HUMAN_SUPPORT);
+});
+
 test("over the limit, a chat request gets 429 before its body is read; /health and pages are never limited", async (t) => {
 	const url = await startApp(t, undefined, { rateLimiter: new RateLimiter({ perMinute: 1, perDay: 100, now: () => 0 }) });
 	assert.equal((await chat(url, "hi")).status, 200);
