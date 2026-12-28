@@ -30,6 +30,21 @@ function isIpOrCidr(value: string): boolean {
 	return prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128));
 }
 
+/**
+ * A Notion page id from an id (dashed or not) or a page URL, as Notion's dashed lowercase form.
+ * In a URL the id is the last 32 hex digits of the path, after the page's name.
+ */
+const notionPageId = optionalText.transform((value, context): string | undefined => {
+	if (value === undefined) return undefined;
+	const path = value.split(/[?#]/)[0] ?? "";
+	const hex = path.replace(/-/g, "").match(/[0-9a-f]{32,}/gi)?.at(-1)?.slice(-32).toLowerCase();
+	if (hex === undefined) {
+		context.addIssue({ code: "custom", message: "is not a Notion page id or page URL" });
+		return z.NEVER;
+	}
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+});
+
 /** Why a model code isn't allowed, or undefined when it is. Shared with the eval script's judge model. */
 export function modelProblem(model: string): string | undefined {
 	if (model.includes("latest")) {
@@ -111,8 +126,11 @@ const envSchema = z.object({
 		}
 		return entries;
 	}),
-	// Planned settings get added here when their feature lands, e.g.
-	// NOTION_TOKEN (#42) and RATE_LIMIT_PER_MIN (#44).
+	// Notion FAQ sync (#42), used only by `npm run sync`. The token of the CYF AI Concierge Sync integration.
+	NOTION_TOKEN: optionalText,
+	// The two FAQ pages: a page URL or id. Stored as Notion's dashed id.
+	NOTION_TRAINEE_FAQ_PAGE_ID: notionPageId,
+	NOTION_VOLUNTEER_FAQ_PAGE_ID: notionPageId,
 });
 
 /** The checked settings, plus `warnings`: messages for the start-up log about old names and preview models. */
