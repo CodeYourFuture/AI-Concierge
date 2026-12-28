@@ -2,8 +2,10 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
+import { createLlmProvider } from "../llm/index.js";
+import { GeminiProvider } from "../llm/gemini.js";
+import type { LlmProvider } from "../llm/types.js";
 import {
 	ConciergeService,
 	formatFaqEvidence,
@@ -15,7 +17,7 @@ import {
 	type FaqSource,
 } from "../services/faqKnowledge.js";
 import { answerCases } from "./faqCases.js";
-import { loadConfig } from "../config.js";
+import { DEFAULT_LLM_MODEL, isPreviewModel, loadConfig, modelProblem, LLM_TIMEOUT_MS } from "../config.js";
 
 const judgeSchema = z.object({
 	correctness: z.boolean(),
@@ -26,13 +28,35 @@ const judgeSchema = z.object({
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const config = loadConfig();
+for (const warning of config.warnings) console.warn(`[config] ${warning}`);
 const apiKey = config.GEMINI_API_KEY;
 if (apiKey === undefined) {
 	throw new Error("Set GEMINI_API_KEY to run the live FAQ evaluation.");
 }
 
-const client = new GoogleGenAI({ apiKey });
-const model = config.GEMINI_MODEL;
+// The judge's model is read only by this script. It defaults to the pinned default, so #21 can change
+// the model under test without changing the judge.
+const judgeModel = process.env["EVAL_JUDGE_MODEL"]?.trim() || DEFAULT_LLM_MODEL;
+const judgeProblem = modelProblem(judgeModel);
+if (judgeProblem !== undefined) {
+	throw new Error(`EVAL_JUDGE_MODEL: ${judgeProblem}`);
+}
+if (isPreviewModel(judgeModel)) {
+	console.warn(`[config] EVAL_JUDGE_MODEL "${judgeModel}" is a preview or experimental model.`);
+}
+// The model under test: the same provider and settings the server uses.
+const tested = createLlmProvider(config);
+if (tested === undefined) {
+	throw new Error("Set GEMINI_API_KEY to run the live FAQ evaluation.");
+}
+// The judge is always temperature 0 and has no output cap, as it has always been.
+const judge: LlmProvider = new GeminiProvider({
+	apiKey,
+	model: judgeModel,
+	temperature: 0,
+	timeoutMs: LLM_TIMEOUT_MS,
+});
+console.log(`[eval] tested provider=${tested.name} model=${tested.model}; judge provider=${judge.name} model=${judge.model}`);
 const documents: Readonly<Record<FaqSource, string>> = {
 	"Trainee FAQ.md": await readFile(join(root, "Trainee FAQ.md"), "utf8"),
 	"Volunteer FAQ.md": await readFile(join(root, "Volunteer FAQ.md"), "utf8"),
@@ -40,10 +64,9 @@ const documents: Readonly<Record<FaqSource, string>> = {
 const entries: readonly FaqEntry[] = (Object.entries(documents) as [FaqSource, string][])
 	.flatMap(([source, content]) => parseFaqMarkdown(content, source));
 const concierge = new ConciergeService(
-	client,
+	tested,
 	documents["Trainee FAQ.md"],
 	documents["Volunteer FAQ.md"],
-	model,
 );
 
 const expectedTargetCount = answerCases.reduce(
@@ -86,16 +109,12 @@ for (const testCase of answerCases) {
 	Score groundedness as true only if every material factual claim is supported by the supplied context
 	Score abstentionQuality as true only if the answer action matches the expected action:
 	answer for answer cases, ask a focused clarification for clarify cases and abstain or hand off for abstain cases.`;
-	const response = await client.models.generateContent({
-		model,
-		contents: prompt,
-		config: {
-			temperature: 0,
-			responseMimeType: "application/json",
-			responseJsonSchema: z.toJSONSchema(judgeSchema),
-		},
+	const judgment = await judge.generateJson({
+		system: "",
+		messages: [{ role: "user", text: prompt }],
+		schema: judgeSchema,
 	});
-	const grade = judgeSchema.safeParse(JSON.parse(response.text ?? ""));
+	const grade = judgeSchema.safeParse(JSON.parse(judgment.text));
 	if (!grade.success) {
 		throw new Error(`Answer judge returned invalid output for "${testCase.id}".`);
 	}
@@ -120,6 +139,8 @@ function summarizeGrades(
 
 const retrievedGrades = caseResults.map((item) => item.retrievedContext);
 const report = {
+	tested: { provider: tested.name, model: tested.model },
+	judge: { provider: judge.name, model: judge.model },
 	retrievalRecallAt5: {
 		score: percentage(retrievedTargetHits, expectedTargetCount),
 		hits: retrievedTargetHits,
