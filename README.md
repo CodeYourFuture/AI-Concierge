@@ -21,10 +21,15 @@ cp .env.example .env
 | Variable | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | No | (none) | Google AI Studio key. Without it, answers go to the human-support reply. |
-| `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model to call. |
-| `GEMINI_INPUT_USD_PER_MTOK` | No | `1.5` | Gemini's price per million input tokens, in US dollars. Update both prices whenever the model or Google's prices change. |
-| `GEMINI_OUTPUT_USD_PER_MTOK` | No | `7.5` | Gemini's price per million output tokens (thinking included), in US dollars. |
-| `DAILY_SPEND_CAP_USD` | No | `5` | The most the app spends on Gemini per UTC day, in US dollars. Must be more than 0. See [Daily spend cap](#daily-spend-cap). |
+| `LLM_PROVIDER` | No | `gemini` | The model provider. Only `gemini` for now. |
+| `LLM_MODEL` | No | `gemini-3.8-flash` | The pinned model code to call. Must start with `gemini-` and must not contain `latest`. Preview and `-exp` models start with a warning. See [Model provider and keys](#model-provider-and-keys). |
+| `LLM_REASONING_EFFORT` | No | (provider default) | How hard the model thinks: `low`, `medium` or `high`. Unset means the provider's default. |
+| `MODEL_INPUT_USD_PER_MTOK` | No | `1.5` | The model's price per million input tokens, in US dollars. Update it with `LLM_MODEL`, and update `MODEL_OUTPUT_USD_PER_MTOK` too. |
+| `MODEL_OUTPUT_USD_PER_MTOK` | No | `7.5` | The model's price per million output tokens (thinking included), in US dollars. |
+| `GEMINI_MODEL` | No | (none) | **Deprecated.** Read only when `LLM_MODEL` is unset, with a warning. Rename it to `LLM_MODEL`. Removed in a later release. |
+| `GEMINI_INPUT_USD_PER_MTOK` | No | (none) | **Deprecated.** Read only when `MODEL_INPUT_USD_PER_MTOK` is unset, with a warning. |
+| `GEMINI_OUTPUT_USD_PER_MTOK` | No | (none) | **Deprecated.** Read only when `MODEL_OUTPUT_USD_PER_MTOK` is unset, with a warning. |
+| `DAILY_SPEND_CAP_USD` | No | `5` | The most the app spends on the model per UTC day, in US dollars. Must be more than 0. See [Daily spend cap](#daily-spend-cap). |
 | `PORT` | No | `3000` | Port the server listens on. |
 | `LIVE_WEBSITE_URLS` | No | `https://codeyourfuture.io/train-with-us/` | Comma-separated codeyourfuture.io pages used for start-date questions. |
 | `DATABASE_URL` | No | (none) | Postgres connection string the app uses. Needed for model answers: without it they're turned off, because the spend cap can't be enforced. When set, migrations run at container start. Local: `postgres://postgres:postgres@localhost:5433/concierge` |
@@ -53,7 +58,7 @@ npm run dev
 
 Open `http://localhost:3000` in the browser.
 
-If `GEMINI_API_KEY` is missing, the UI still loads but every chat request routes to a human-support fallback instead of calling Gemini.
+If `GEMINI_API_KEY` is missing, the UI still loads but every chat request routes to a human-support fallback instead of calling the model.
 
 ## Runtime behaviour
 
@@ -143,12 +148,21 @@ Exit codes: `0` succeeded (or skipped because a run was in progress), `2` partia
 
 The app still answers from `Trainee FAQ.md` and `Volunteer FAQ.md` until retrieval reads `chunks` (#16, #40).
 
+## Model provider and keys
+
+Calls go through one interface (`src/llm/`). Gemini is the only provider for now.
+
+- **Change the model:** set `LLM_MODEL` to a stable code such as `gemini-3.8-flash`. Never use a `-latest` alias. Update `MODEL_INPUT_USD_PER_MTOK` and `MODEL_OUTPUT_USD_PER_MTOK` in the same change. The default is `DEFAULT_LLM_MODEL` in `src/config.ts`.
+- **Use a paid key:** create `GEMINI_API_KEY` in a Google Cloud project CYF owns, with billing on. Free-tier content can be used to improve Google's products. Use separate staging and production keys, stored only as Coolify secrets.
+- **Staging check:** deploy, then look for `[llm] provider=gemini model=…` at start-up. Ask one FAQ question, and check its log line shows the model version and no message text. In AI Studio, confirm the project is on a paid tier.
+- **Evaluation:** `npm run evaluate:faq` uses `LLM_MODEL` and a judge set by `EVAL_JUDGE_MODEL`. Both calls cost money.
+
 ## Daily spend cap
 
-Each Gemini call reserves its worst-case cost in Postgres before it's made, then is settled to the real cost. The total is shared by every container and survives restarts. At the cap, or if the database is down, questions get the human-support reply. Greetings and fixed replies still work.
+Each model call reserves its worst-case cost in Postgres before it's made, then is settled to the real cost. The total is shared by every container and survives restarts. At the cap, or if the database is down, questions get the human-support reply. Greetings and fixed replies still work.
 
 - Logs to watch: `daily_spend_cap_reached`, `spend_store_unavailable`, `spend_settle_failed`, `usage_missing`, `spend_estimate_exceeded`.
-- Update the two price settings whenever the model or Google's prices change.
+- Update the two price settings (`MODEL_INPUT_USD_PER_MTOK` and `MODEL_OUTPUT_USD_PER_MTOK`) whenever `LLM_MODEL` or Google's prices change.
 - Keep Google AI Studio's spend cap at about 31 × the daily cap, as a monthly backstop.
 
 **Before deploying:** in Coolify, on staging and production, set `DATABASE_URL` to the least-privilege app user and `MIGRATION_DATABASE_URL` to the owner (see [Database](#database)). Without the owner's URL, the start-up migration fails and the container won't start.
@@ -172,7 +186,7 @@ npm test         # project test suite
 npm run typecheck
 npm run sync:dev # Notion FAQ sync from source; add -- --full for a full run
 ```
-Run the live FAQ evaluation (requires a configured Gemini API key):
+Run the live FAQ evaluation (calls the model and costs money; requires `GEMINI_API_KEY`):
 
 ```sh
 npm run evaluate:faq
