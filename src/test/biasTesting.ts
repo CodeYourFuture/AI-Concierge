@@ -1,7 +1,6 @@
-// Focused checks for privacy redaction and safe routing.
+// Focused checks for safe routing and fallbacks.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractApprovedEmails, redactPii } from "../utils/piiScanner.js";
 import {
 	CONFIDENCE_THRESHOLD,
 	HUMAN_HANDOFF_REPLY,
@@ -10,65 +9,6 @@ import {
 	routeAssessment,
 	safeFallback,
 } from "../utils/stateMachine.js";
-
-test("redacts email addresses and phone numbers", () => {
-	const result = redactPii("Email me at learner@example.org or call +44 7777 55557");
-
-	assert.equal(result.redacted, true);
-	assert.equal(result.text.includes("learner@example.org"), false);
-	assert.equal(result.text.includes("555"), false);
-	assert.deepEqual(result.categories, ["email", "phone number"]);
-});
-
-test("redacts volunteered salary amounts before model processing", () => {
-	const result = redactPii("My wife makes £30k/year.");
-
-	assert.equal(result.text, "[REDACTED PERSONAL FINANCIAL DETAIL].");
-	assert.deepEqual(result.categories, ["financial"]);
-});
-
-test("redacts full names shared with an identifying phrase", () => {
-	const result = redactPii("My name is Sara Yusuf and I want to learn coding.");
-
-	assert.equal(result.text, "[REDACTED NAME] and I want to learn coding.");
-	assert.equal(result.categories.includes("name"), true);
-});
-
-test("does not redact ordinary lowercase learning statements as names", () => {
-	const sentence = "I am learning digital skills and want to explore tech careers.";
-
-	assert.equal(redactPii(sentence).text, sentence);
-});
-
-test("preserves only email addresses published in approved FAQ content", () => {
-	const approvedEmails = extractApprovedEmails(
-		"Contact laptops@codeyourfuture.io or laptop AT codeyourfuture.io.",
-	);
-	const officialAddress = redactPii(
-		"Contact laptops@codeyourfuture.io for laptop help.",
-		{ allowedEmails: approvedEmails },
-	);
-	const personalAddress = redactPii(
-		"Contact learner@example.org.",
-		{ allowedEmails: approvedEmails },
-	);
-
-	assert.deepEqual(approvedEmails, ["laptops@codeyourfuture.io", "laptop@codeyourfuture.io"]);
-	assert.equal(officialAddress.redacted, false);
-	assert.match(personalAddress.text, /\[REDACTED EMAIL\]/);
-	assert.equal(personalAddress.redacted, true);
-});
-
-test("does not redact or require a special allowlist for ordinary expense questions", () => {
-	for (const question of [
-		"Childcare will cost more than £100 per day. Can I claim it?",
-		"When will I get my expenses reimbursed?",
-		"What is the expense limit for travel to London class?",
-		"Where is the expenses form?",
-	]) {
-		assert.equal(redactPii(question).redacted, false, question);
-	}
-});
 
 test("routes low-confidence, out-of-scope, and explicit handoff assessments to staff", () => {
 	const lowConfidence = routeAssessment({

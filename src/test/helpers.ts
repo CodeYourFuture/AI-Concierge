@@ -1,4 +1,4 @@
-// Shared test helpers: a fake Gemini client, and the real request handler on a free port.
+// Shared test helpers: a fake LLM provider, and the real request handler on a free port.
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,12 +6,13 @@ import { join } from "node:path";
 import type { Mock, TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { format } from "node:util";
-import type { GenerateContentResponse } from "@google/genai";
 import { createRequestHandler, type AppDependencies } from "../app.js";
 import { createTrustedProxies } from "../security/clientKey.js";
 import { RateLimiter } from "../security/rateLimiter.js";
-import { ConciergeService, type GeminiClient } from "../services/concierge.js";
-import { extractApprovedEmails } from "../utils/piiScanner.js";
+import { ConciergeService } from "../services/concierge.js";
+import type { SpendLedger } from "../services/spendLedger.js";
+import type { LlmJsonRequest, LlmJsonResult, LlmProvider } from "../llm/types.js";
+import { buildAllowlist } from "../utils/piiScanner.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const [traineeFaq, volunteerFaq] = await Promise.all([
@@ -19,47 +20,85 @@ const [traineeFaq, volunteerFaq] = await Promise.all([
 	readFile(join(root, "Volunteer FAQ.md"), "utf8"),
 ]);
 
-/** A question that finds FAQ evidence and has no fixed reply, so it is sent to Gemini. */
+/** A question that finds FAQ evidence and has no fixed reply, so it is sent to the model. */
 export const QUESTION = "How do I apply to become a trainee?";
 
-/** The fields of a Gemini response that the service reads. */
-export type FakeResponse = Partial<Pick<GenerateContentResponse, "text" | "usageMetadata">>;
+/** What a fake provider returns for one call. Anything left out gets a plain, successful default. */
+export type FakeResult = Partial<LlmJsonResult>;
 
-/** A Gemini client that never calls Google: each call returns, or throws, whatever `respond` does. */
-export function fakeGemini(respond: () => FakeResponse) {
-	const client = {
-		calls: 0,
-		models: {
-			generateContent: async () => {
-				client.calls += 1;
-				// The service reads only the fields above, so a plain object stands in for the SDK's class.
-				return respond() as unknown as GenerateContentResponse;
-			},
+/** A provider that never calls Google: each call returns, or throws, whatever `respond` does, and every request is recorded. */
+export function fakeLlm(respond: (request: LlmJsonRequest) => FakeResult) {
+	const requests: LlmJsonRequest[] = [];
+	return {
+		name: "gemini" as const,
+		model: "fake-model",
+		requests,
+		/** How many calls have been made. */
+		get calls() {
+			return requests.length;
 		},
-	};
-	return client satisfies GeminiClient;
+		async generateJson(request: LlmJsonRequest): Promise<LlmJsonResult> {
+			requests.push(request);
+			return {
+				text: "",
+				finish: "stop",
+				usage: undefined,
+				modelVersion: "fake-model-2026",
+				latencyMs: 1,
+				...respond(request),
+			};
+		},
+	} satisfies LlmProvider & { readonly requests: LlmJsonRequest[]; readonly calls: number };
 }
 
 /** Gemini's JSON for a confident, in-scope answer. */
-export function answering(reply: string): () => FakeResponse {
+export function answering(reply: string): () => FakeResult {
 	return () => ({ text: JSON.stringify({ reply, confidence: 0.95, topic: "cyf-training", handoff: false }) });
 }
 
+/** A spend ledger that never touches Postgres: it records each call in order, and reserve() refuses unless `allow`. */
+export function fakeLedger({ allow }: { allow: boolean }) {
+	const calls: { method: "reserve" | "settle" | "release"; id?: string; micros?: number }[] = [];
+	const ledger = {
+		calls,
+		async reserve(micros: number) {
+			calls.push({ method: "reserve", micros });
+			return allow ? `r${calls.length}` : undefined;
+		},
+		async settle(id: string, micros: number) {
+			calls.push({ method: "settle", id, micros });
+			return true;
+		},
+		async release(id: string) {
+			calls.push({ method: "release", id });
+			return true;
+		},
+	};
+	return ledger satisfies SpendLedger;
+}
+
+/** The real concierge service using `llm`, and `ledger` if given, at 1 and 10 micro-dollars per input and output token. */
+export function conciergeService(llm: LlmProvider, ledger?: SpendLedger): ConciergeService {
+	const spend = ledger === undefined ? undefined : { ledger, prices: { inputUsdPerMTok: 1, outputUsdPerMTok: 10 } };
+	return new ConciergeService(llm, traineeFaq, volunteerFaq, undefined, spend);
+}
+
 /**
- * Starts the real request handler on a free port, with the real concierge service using `gemini`
- * (undefined runs it as if GEMINI_API_KEY were unset). `limits` replaces the default rate limiter (too
- * generous to reach) or trusted proxies (none). Call it once per test: it also keeps the app's console
- * output out of the test output until the test ends (see consoleOutput).
+ * Starts the real request handler on a free port, with the real concierge service using `llm`
+ * (undefined runs it as if GEMINI_API_KEY were unset) and `ledger`, if given. `rateLimiter` and
+ * `trustedProxies` replace the defaults (a limit too generous to reach, and no proxies). Call it once
+ * per test: it also keeps the app's console output out of the test output until the test ends (see
+ * consoleOutput).
  */
 export async function startApp(
 	t: TestContext,
-	gemini: GeminiClient | undefined,
-	limits: Partial<Pick<AppDependencies, "rateLimiter" | "trustedProxies">> = {},
+	llm: LlmProvider | undefined,
+	{ ledger, ...limits }: { ledger?: SpendLedger } & Partial<Pick<AppDependencies, "rateLimiter" | "trustedProxies">> = {},
 ): Promise<string> {
 	for (const method of ["log", "warn", "error"] as const) t.mock.method(console, method, () => undefined);
 	const server = createServer(createRequestHandler({
-		service: gemini === undefined ? undefined : new ConciergeService(gemini, traineeFaq, volunteerFaq, "fake-model"),
-		approvedFaqEmails: extractApprovedEmails(`${traineeFaq}\n${volunteerFaq}`),
+		service: llm === undefined ? undefined : conciergeService(llm, ledger),
+		approvedFaqValues: buildAllowlist(`${traineeFaq}\n${volunteerFaq}`),
 		rateLimiter: new RateLimiter({ perMinute: 1000, perDay: 1000 }),
 		trustedProxies: createTrustedProxies([]),
 		...limits,

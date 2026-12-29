@@ -33,16 +33,19 @@ describe("PostgresSpendLedger", { skip }, () => {
 		return rows[0];
 	}
 
-	test("reserves up to the cap, and refuses a reservation past it without changing the total", async () => {
+	test("reserves up to the cap, and refuses a reservation past it without changing the total", async (t) => {
+		const warnings = t.mock.method(console, "warn", () => undefined);
 		const { ledger, spent } = await ledgerOn("2001-01-01", 1000);
 		assert.match((await ledger.reserve(600)) ?? "", UUID);
 		assert.equal(await ledger.reserve(401), undefined);
+		assert.deepEqual(warnings.mock.calls.map((call) => call.arguments[0]), ["[spend] daily_spend_cap_reached"]);
 		assert.equal(await spent(), 600);
 		assert.match((await ledger.reserve(400)) ?? "", UUID);
 		assert.equal(await spent(), 1000);
 	});
 
-	test("lets through only as many concurrent reservations as fit under the cap", async () => {
+	test("lets through only as many concurrent reservations as fit under the cap", async (t) => {
+		t.mock.method(console, "warn", () => undefined);
 		const { ledger, spent } = await ledgerOn("2001-01-02", 200);
 		const ids = await Promise.all(Array.from({ length: 5 }, () => ledger.reserve(100)));
 		assert.equal(ids.filter((id) => id !== undefined).length, 2);
